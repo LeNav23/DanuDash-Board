@@ -412,7 +412,9 @@ with st.sidebar:
         def window_label(k):
             first=pd.Period(year=end_y-k,month=end_m,freq='M')-11
             return f'{MONTH_NAMES[first.month]} {first.year} – {MONTH_NAMES[end_m]} {end_y-k}'
-        past_windows=[k for k in range(1,end_y-all_years[0]+1) if end_y-k>=all_years[0]]
+        # Solo periodos completos: el primer mes del periodo también tiene que estar en la base.
+        past_windows=[k for k in range(1,end_y-all_years[0]+1)
+                      if (pd.Period(year=end_y-k,month=end_m,freq='M')-11).year>=all_years[0]]
         st.session_state.setdefault('fc_years',[])
         comp_years=multi_filter('Comparar con',past_windows,'fc_years',fmt=window_label,todos='Ninguno')
     def reset_filters():
@@ -573,7 +575,10 @@ else:
             fig.add_trace(go.Scatter(x=fc.pos,y=fc.ventas_esperadas,mode='lines+markers+text',name=f'Forecast del modelo {fc_name}',
                 customdata=[fc_lbl(int(y),int(m)) for y,m in zip(fc.year,fc.mes_num)],
                 line=dict(color=PURPLE,width=3,dash='dot'),marker=dict(color=PURPLE,size=11,symbol='diamond'),
-                text=[compact(v) for v in fc.ventas_esperadas],textfont=dict(size=14),textposition='top center',
+                # Etiquetas cortas en "k" como el eje (los 3 meses quedan juntos y "mil" se encimaba).
+                # La primera va abajo para no chocar con la línea punteada que viene del último mes real.
+                text=[f'{v/1000:,.0f}k' for v in fc.ventas_esperadas],textfont=dict(size=14),
+                textposition=['bottom center' if i==0 else 'top center' for i in range(len(fc))],
                 hovertemplate='%{customdata}: %{y:,.0f} uds (forecast)<extra></extra>'))
             # La línea roja marca dónde termina lo real: desde ahí es pronóstico.
             fig.add_vline(x=fc_start-0.5,line_color='#F16363',line_dash='dash',line_width=1.6)
@@ -615,13 +620,16 @@ else:
         st.dataframe(plan_style,hide_index=True,use_container_width=True,height=520,
             column_config={'Producto':st.column_config.TextColumn('Producto',width=150),
                            COL_REGION:st.column_config.TextColumn(COL_REGION,width=72,alignment='center'),
-                           col_stock:st.column_config.NumberColumn(col_stock,width=125 if is_forecast else 90,alignment='center',
+                           # Con 8 columnas se usan títulos cortos (el nombre completo sale en la ayuda y en el CSV).
+                           col_stock:st.column_config.NumberColumn('Disponible (est.)' if is_forecast else col_stock,width=100 if is_forecast else 90,alignment='center',
                                help='Lo que sobró del mes anterior (enero: sobrante de diciembre 2025). Es estimado.' if is_forecast else None),
-                           'Ventas esperadas':st.column_config.NumberColumn('Ventas esperadas',width=105,alignment='center'),
-                           'Stock recomendado':st.column_config.NumberColumn('Stock recomendado',width=115,alignment='center'),
-                           'Pedido sugerido':st.column_config.NumberColumn('Pedido sugerido',width=105,alignment='center',
+                           'Ventas esperadas':st.column_config.NumberColumn('Ventas esp.' if is_forecast else 'Ventas esperadas',width=85 if is_forecast else 105,alignment='center',
+                               help='Forecast del modelo para este mes.'),
+                           'Stock recomendado':st.column_config.NumberColumn('Stock recom.' if is_forecast else 'Stock recomendado',width=95 if is_forecast else 115,alignment='center',
+                               help='Ventas esperadas + colchón de seguridad de la región.'),
+                           'Pedido sugerido':st.column_config.NumberColumn('Pedido',width=75,alignment='center',
                                help='Stock recomendado − disponible. Lo que hay que pedir para este mes.'),
-                           'Sobra':st.column_config.NumberColumn('Sobra',width=70,alignment='center',
+                           'Sobra':st.column_config.NumberColumn('Sobra',width=65,alignment='center',
                                help='Disponible − stock recomendado, si es mayor que 0.'),
                            'Sobra (+) / Falta (−)':st.column_config.NumberColumn('Sobra (+) / Falta (−)',width=130,alignment='center'),
                            COL_ACTION:st.column_config.TextColumn(COL_ACTION,width=160)})
