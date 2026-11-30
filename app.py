@@ -51,8 +51,8 @@ COL_EXCESS='Excedente estimado'
 st.markdown('''<style>
 /* Colores del tema. Oscuro por defecto; el script THEME/SIDE_POPOVER_JS pone html.theme-light
    cuando el fondo de la app es claro (el usuario lo cambia en el menú ⋮ → Light / Dark). */
-:root {--card:#172235;--line:#2B3B54;--grid:#4A5F80;--muted:#A9B7CC;--good:#86BF8F;--bad:#E3836F;}
-html.theme-light {--card:#FFFFFF;--line:#D3DBE7;--grid:#A9B6CA;--muted:#5A6880;--good:#3F8A55;--bad:#C0533D;}
+:root {--card:#172235;--line:#2B3B54;--grid:#4A5F80;--thead:#22304A;--muted:#A9B7CC;--good:#86BF8F;--bad:#E3836F;}
+html.theme-light {--card:#FFFFFF;--line:#D3DBE7;--grid:#A9B6CA;--thead:#E8ECF2;--muted:#5A6880;--good:#3F8A55;--bad:#C0533D;}
 [data-testid="stHeader"] {background:transparent;}
 /* El header es invisible pero queda encima de las pestañas: deja pasar los clics, menos en sus botones. */
 [data-testid="stHeader"], [data-testid="stHeader"] * {pointer-events:none;}
@@ -117,7 +117,7 @@ html.side-pop [data-testid="stPopoverBody"] {transform:translate(var(--pop-x),va
 /* Tabla del plan (HTML): líneas más marcadas que las de st.dataframe y títulos en dos líneas. */
 .plan-wrap {max-height:520px;overflow:auto;border:1px solid var(--grid);border-radius:8px;}
 .plan-table {width:100%;border-collapse:separate;border-spacing:0;font-size:.86rem;}
-.plan-table th {position:sticky;top:0;z-index:1;background:var(--card);color:var(--muted);font-weight:600;
+.plan-table th {position:sticky;top:0;z-index:1;background:var(--thead);color:var(--muted);font-weight:600;
   text-align:center;vertical-align:bottom;line-height:1.2;padding:7px 8px;border-bottom:2px solid var(--grid);border-right:1px solid var(--grid);}
 .plan-table td {padding:6px 8px;border-bottom:1px solid var(--grid);border-right:1px solid var(--grid);white-space:nowrap;}
 .plan-table th:last-child, .plan-table td:last-child {border-right:none;}
