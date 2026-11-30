@@ -19,6 +19,11 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
+import importlib
+import data_utils
+# Streamlit Cloud baja el app.py nuevo después de un merge pero deja data_utils viejo en memoria
+# (ImportError de nombres nuevos). Recargarlo en cada corrida es barato y lo evita; en local también.
+importlib.reload(data_utils)
 from data_utils import (prepare_data,sales_window,subset,region_rotation,sold_out_products,
                         low_rotation_products,build_purchase_plan,
                         action_for_product,MONTH_NAMES,next_month,cut_history,REGION_SHORT,REGION_ORDER,
