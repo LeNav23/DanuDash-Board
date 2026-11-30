@@ -122,6 +122,11 @@ html.side-pop [data-testid="stPopoverBody"] {transform:translate(var(--pop-x),va
 .plan-table td {padding:6px 8px;border-bottom:1px solid var(--grid);border-right:1px solid var(--grid);white-space:nowrap;}
 .plan-table th:last-child, .plan-table td:last-child {border-right:none;}
 .plan-table td.c {text-align:center;}
+.plan-table td.good {color:var(--good);font-weight:700;} .plan-table td.bad {color:var(--bad);font-weight:700;}
+.plan-table td.muted {color:var(--muted);}
+.bar-cell {display:flex;align-items:center;gap:6px;} .bar-cell > span {font-size:.8rem;min-width:30px;text-align:right;}
+.bar {flex:1;height:7px;border-radius:4px;background:var(--line);overflow:hidden;min-width:34px;}
+.bar span {display:block;height:100%;background:#4F7BE0;border-radius:4px;}
 .plan-table tbody tr:hover td {background:rgba(111,156,242,.10);}
 </style>''',unsafe_allow_html=True)
 
@@ -203,10 +208,20 @@ def load_plan(base):
     return (path.name,prepare_plan(read_plan(path.read_bytes()),base)) if path else (None,None)
 
 
-def plan_table_html(d, spec):
-    """Tabla del plan en HTML: st.dataframe no deja títulos en dos líneas ni líneas más marcadas.
-    Encabezado fijo al hacer scroll; números centrados con coma de miles fija."""
+def html_table(d, spec):
+    """Tabla en HTML: st.dataframe no deja títulos en dos líneas ni líneas más marcadas.
+    Encabezado fijo al hacer scroll; números centrados con coma de miles fija.
+    spec = [(columna, nombre completo, título con <br>, ayuda, tipo)];
+    tipos: text, center, num, signed, delta (pts con color) y bar (% con barrita)."""
     def cell(v,kind):
+        if kind=='delta':
+            if pd.isna(v): return '<td class="c muted">—</td>'
+            cls='muted' if abs(v)<0.05 else ('good' if v>0 else 'bad')  # verde = la rotación subió
+            return f'<td class="c {cls}">{v:+.1f} pts</td>'
+        if kind=='bar':
+            w=0 if pd.isna(v) else max(0,min(100,v))
+            return (f'<td><div class="bar-cell"><div class="bar"><span style="width:{w:.0f}%"></span></div>'
+                    f'<span>{w:.0f}%</span></div></td>')
         if kind in ('num','signed'):
             if pd.isna(v): return '<td class="c">—</td>'
             return f'<td class="c">{v:+,.0f}</td>' if kind=='signed' else f'<td class="c">{v:,.0f}</td>'
@@ -233,7 +248,8 @@ def style_fig(fig,height=285,margins=None):
       legend=dict(orientation='h',yanchor='bottom',y=1.01,xanchor='right',x=1,font=dict(size=11)),
       hovermode='closest')
     fig.update_xaxes(showgrid=False,zeroline=False)
-    fig.update_yaxes(zeroline=False)
+    # Cuadrícula más marcada (gris medio con transparencia: se ve en tema claro y oscuro).
+    fig.update_yaxes(zeroline=False,gridcolor='rgba(120,135,160,0.45)',gridwidth=1)
     return fig
 
 
@@ -487,12 +503,9 @@ if page==PAGE_SALES:
             sold=sold_out_products(data).head(10).sort_values('units_sold',ascending=False)
             sold=sold.assign(Región=sold.region.map(lambda r:REGION_SHORT.get(r,r)))
             sold=sold.rename(columns={'product_name':'Producto','months_sold_out':'Meses con todo vendido','units_sold':COL_SOLD})
-            # Coma de miles fija: 'localized' depende del idioma del navegador y en español sale con punto.
-            st.dataframe(sold[['Producto',COL_REGION,COL_SOLD]].style.format({COL_SOLD:'{:,.0f}'}),
-                hide_index=True,use_container_width=True,height=388,
-                column_config={'Producto':st.column_config.TextColumn('Producto',width=150),
-                               COL_REGION:st.column_config.TextColumn(COL_REGION,width=72,alignment='center'),
-                               COL_SOLD:st.column_config.NumberColumn('Vendidas (uds)',width=95,alignment='center')})
+            st.markdown(html_table(sold,[('Producto','Producto','Producto','','text'),
+                                         (COL_REGION,COL_REGION,COL_REGION,'','center'),
+                                         (COL_SOLD,'Vendidas (uds)','Vendidas<br>(uds)','','num')]),unsafe_allow_html=True)
     with b:
         with st.container(border=True):
             st.subheader('Top 10 menor rotación y bajas ventas')
@@ -502,21 +515,13 @@ if page==PAGE_SALES:
             delta_help=(f'Puntos de rotación de {MONTH_NAMES[last_d.month]} contra {prev_lbl} {last_d.year}' if prev_lbl
                         else 'Enero no tiene mes anterior en el mismo año')
             low=low.rename(columns={'product_name':'Producto','subcategory':COL_SUBCAT,'rotation':'% de rotación','delta':'Cambio (pts)','units_sold':COL_SOLD})
-            # Ya viene ordenada por rotación (menor a mayor); la rotación va al final. Coma de miles fija como en la tabla de la izquierda.
-            # Delta en color: verde = la rotación subió (bueno), terracota = bajó (malo), gris = sin cambio.
-            # Tonos intermedios entre el tema claro y el oscuro: la tabla no lee las variables CSS del tema.
-            def delta_color(v):
-                if pd.isna(v) or abs(v)<0.05: return 'color:#8A94A6'
-                return f'color:{"#4F9A60" if v>0 else "#D0634A"};font-weight:700'
-            low_style=(low[['Producto',COL_SUBCAT,COL_SOLD,'Cambio (pts)','% de rotación']].style
-                       .format({COL_SOLD:'{:,.0f}','Cambio (pts)':lambda v:'—' if pd.isna(v) else f'{v:+.1f} pts'})
-                       .map(delta_color,subset=['Cambio (pts)']))
-            st.dataframe(low_style,hide_index=True,use_container_width=True,height=388,
-                column_config={'Producto':st.column_config.TextColumn('Producto',width=140,help='De los 20 que menos rotan, los 10 que menos venden'),
-                               COL_SUBCAT:st.column_config.TextColumn('Subcat.',width=68,alignment='center'),
-                               COL_SOLD:st.column_config.NumberColumn('Vendidas (uds)',width=100,alignment='center'),
-                               'Cambio (pts)':st.column_config.NumberColumn('Δ mes ant.',width=76,alignment='center',help=delta_help),
-                               '% de rotación':st.column_config.ProgressColumn('Rotación',min_value=0,max_value=100,format='%.0f%%',width=76)})
+            # Ya viene ordenada por rotación (menor a mayor); la rotación va al final.
+            # Δ en color: verde = la rotación subió (bueno), terracota = bajó (malo), gris = sin cambio.
+            st.markdown(html_table(low,[('Producto','Producto','Producto','De los 20 que menos rotan, los 10 que menos venden','text'),
+                                        (COL_SUBCAT,COL_SUBCAT,COL_SUBCAT,'','center'),
+                                        (COL_SOLD,'Vendidas (uds)','Vendidas<br>(uds)','','num'),
+                                        ('Cambio (pts)','Δ mes anterior','Δ mes<br>anterior',delta_help,'delta'),
+                                        ('% de rotación','Rotación','Rotación','','bar')]),unsafe_allow_html=True)
     
 else:
     title_bar('Plan de inventario por región','Plan de inventario para cada producto en cada región, de acuerdo con el pronóstico de ventas')
@@ -653,4 +658,4 @@ else:
             csv=shown[[c for c,*_ in spec]].rename(columns={c:full for c,full,*_ in spec})
             st.download_button('Descargar plan CSV',data=csv.to_csv(index=False).encode('utf-8-sig'),
                                file_name=f'DanuStore_plan_{int(p.year.iloc[0])}_{plan_month:02d}.csv',mime='text/csv',use_container_width=True)
-        st.markdown(plan_table_html(shown,spec),unsafe_allow_html=True)
+        st.markdown(html_table(shown,spec),unsafe_allow_html=True)
