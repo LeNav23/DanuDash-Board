@@ -519,14 +519,16 @@ else:
                  else f'{fy["forecast"]:,.0f} uds',
                  '','Forecast del modelo para '+mname+' contra las ventas reales del mismo mes del año anterior. Verde = se espera vender más.'),
         kpi_card('Trasladar a otra región','producto-región',f'{k["Trasladar a otra región"]["n"]:,}',
-                 f'{compact(k["Trasladar a otra región"]["valor"],True)} inmovilizados',
-                 '','Sobra stock aquí y el mismo producto está en riesgo de agotado en otra región. Valor a precio de lista.'),
+                 (f'{compact(k["traslado_uds"])} uds · {compact(k["Trasladar a otra región"]["valor"],True)} inmovilizados'
+                  if k['traslado_uds'] else f'{compact(k["Trasladar a otra región"]["valor"],True)} inmovilizados'),
+                 '','Sobra stock aquí y al mismo producto le falta en otra región: se manda allá antes de pedir a China. Valor a precio de lista.'),
         kpi_card('Descuento','producto-región',f'{k["Aplicar descuento a la prenda"]["n"]:,}',
                  f'{compact(k["Aplicar descuento a la prenda"]["valor"],True)} inmovilizados',
                  '','Sobra stock y ninguna otra región lo necesita: promover o dar descuento para recuperar el dinero. Valor a precio de lista.'),
         kpi_card('Pedido sugerido','unidades',compact(k['pedido']),
-                 f'{k["Reabastecer stock"]["n"]:,} producto-región por pedir',
-                 '','Unidades a pedir para llegar al stock recomendado en '+mname+'. El disponible es estimado: '
+                 (f'{compact(k["traslado_uds"])} uds menos gracias a traslados' if k['traslado_uds']
+                  else f'{k["Reabastecer stock"]["n"]:,} producto-región por pedir'),
+                 '','Unidades a pedir a China para llegar al stock recomendado en '+mname+', después de los traslados. El disponible es estimado: '
                  'enero parte de lo que sobró en diciembre 2025 y cada mes de lo que sobra del anterior.')
         if is_forecast else
         kpi_card('Reabastecer','producto-región',f'{k["Reabastecer stock"]["n"]:,}',
@@ -597,14 +599,14 @@ else:
 
     shown=p if not sel_actions else p[p.accion.isin(sel_actions)]
     shown=shown.sort_values(['accion','valor_inmovilizado'],ascending=[True,False])
-    shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)),sobra=shown.diferencia.clip(lower=0))
+    shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)))
     # En el plan de meses futuros no hay stock real: se muestra el disponible estimado, cuánto pedir
     # y cuánto sobra. En el plan de prueba (oct–dic 2025) se queda el stock real y la diferencia con signo.
     col_stock='Disponible (estimado)' if is_forecast else 'Stock actual'
     shown=shown.rename(columns={'product_name':'Producto','stock':col_stock,'ventas_esperadas':'Ventas esperadas',
                                 'stock_recomendado':'Stock recomendado','diferencia':'Sobra (+) / Falta (−)',
-                                'pedido':'Pedido sugerido','sobra':'Sobra','accion':COL_ACTION})
-    last_cols=['Pedido sugerido','Sobra'] if is_forecast else ['Sobra (+) / Falta (−)']
+                                'pedido':'Pedido sugerido','sobra':'Sobra','traslado':'Traslado','accion':COL_ACTION})
+    last_cols=['Traslado','Pedido sugerido','Sobra'] if is_forecast else ['Sobra (+) / Falta (−)']
     cols=['Producto',COL_REGION,col_stock,'Ventas esperadas','Stock recomendado',*last_cols,COL_ACTION]
     with st.container(border=True):
         coltitle,download=st.columns([3,1],vertical_alignment='center')
@@ -618,7 +620,7 @@ else:
         if not is_forecast: fmt['Sobra (+) / Falta (−)']='{:+,.0f}'
         plan_style=shown[cols].style.format(fmt)
         st.dataframe(plan_style,hide_index=True,use_container_width=True,height=520,
-            column_config={'Producto':st.column_config.TextColumn('Producto',width=150),
+            column_config={'Producto':st.column_config.TextColumn('Producto',width=140 if is_forecast else 150),
                            COL_REGION:st.column_config.TextColumn(COL_REGION,width=72,alignment='center'),
                            # Con 8 columnas se usan títulos cortos (el nombre completo sale en la ayuda y en el CSV).
                            col_stock:st.column_config.NumberColumn('Disponible (est.)' if is_forecast else col_stock,width=100 if is_forecast else 90,alignment='center',
@@ -628,8 +630,10 @@ else:
                            'Stock recomendado':st.column_config.NumberColumn('Stock recom.' if is_forecast else 'Stock recomendado',width=95 if is_forecast else 115,alignment='center',
                                help='Ventas esperadas + colchón de seguridad de la región.'),
                            'Pedido sugerido':st.column_config.NumberColumn('Pedido',width=75,alignment='center',
-                               help='Stock recomendado − disponible. Lo que hay que pedir para este mes.'),
+                               help='Lo que hay que pedir a China para este mes, después de los traslados.'),
+                           'Traslado':st.column_config.TextColumn('Traslado',width=190,
+                               help='Envía = esta región manda lo que le sobra. Recibe = le llega de otra región. Unidades entre paréntesis.'),
                            'Sobra':st.column_config.NumberColumn('Sobra',width=65,alignment='center',
-                               help='Disponible − stock recomendado, si es mayor que 0.'),
+                               help='Lo que sigue sobrando después del traslado: va a descuento.'),
                            'Sobra (+) / Falta (−)':st.column_config.NumberColumn('Sobra (+) / Falta (−)',width=130,alignment='center'),
                            COL_ACTION:st.column_config.TextColumn(COL_ACTION,width=160)})

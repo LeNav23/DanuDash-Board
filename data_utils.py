@@ -280,8 +280,31 @@ def prepare_plan(df: pd.DataFrame, base: pd.DataFrame | None = None) -> pd.DataF
     d['category_es']=d['category'].replace(CATS_ES)
     # Sobra (+) o falta (−) contra el stock recomendado.
     d['diferencia']=(d.stock-d.stock_recomendado).round().astype(int)
+    # Traslados entre regiones (celda 11.1 del notebook): la región que sobra manda primero a la que falta
+    # y a China solo se pide lo que sigue faltando. Planes sin traslados → 0 y texto vacío.
+    for c in ('envia','recibe'):
+        d[c]=pd.to_numeric(d[c],errors='coerce').fillna(0) if c in d else 0
+    for c in ('envia_a','recibe_de'):
+        d[c]=d[c].fillna('').astype(str) if c in d else ''
+    d['traslado']=[_transfer_text(e,ea,r,rd) for e,ea,r,rd in zip(d.envia,d.envia_a,d.recibe,d.recibe_de)]
+    # Lo que sigue sobrando después del traslado (si el plan no trae traslados, es lo que sobra contra el recomendado).
+    d['sobra']=(pd.to_numeric(d['sobra_tras_traslado'],errors='coerce').fillna(0) if 'sobra_tras_traslado' in d
+                else d.diferencia.clip(lower=0))
     d['accion']=pd.Categorical(d.accion,categories=ACTION_ORDER,ordered=True)
     return d
+
+
+def _short_regions(txt: str) -> str:
+    for full,short in REGION_SHORT.items():
+        txt=txt.replace(full,short)
+    return txt
+
+
+def _transfer_text(envia, envia_a, recibe, recibe_de) -> str:
+    """'Envía → CDMX (900)' o 'Recibe ← Sureste (900); Sur (38)'; vacío si no hay traslado."""
+    if envia>0: return 'Envía → '+_short_regions(envia_a)
+    if recibe>0: return 'Recibe ← '+_short_regions(recibe_de)
+    return ''
 
 
 def sales_window(hist: pd.DataFrame, end_year: int, end_month: int, n: int = 12) -> pd.DataFrame:
@@ -321,6 +344,8 @@ def plan_kpis(p: pd.DataFrame) -> dict:
         out[a]={'n':int(len(x)),'valor':float(x.valor_inmovilizado.sum())}
     # Unidades a pedir para llegar al stock recomendado (solo existe en el plan de meses futuros).
     out['pedido']=float(p.pedido.sum()) if 'pedido' in p else 0.0
+    # Unidades que se mueven entre regiones (lo que se deja de pedir a China gracias al traslado).
+    out['traslado_uds']=float(p.envia.sum()) if 'envia' in p else 0.0
     out['reducen']={'n':out['Trasladar a otra región']['n']+out['Aplicar descuento a la prenda']['n'],
                     'valor':out['Trasladar a otra región']['valor']+out['Aplicar descuento a la prenda']['valor']}
     return out
