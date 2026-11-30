@@ -10,6 +10,7 @@ pedido sugerido y acción ya vienen calculados. También acepta el plan de prueb
 from __future__ import annotations
 import calendar
 from hashlib import sha256
+from html import escape
 from io import BytesIO
 from pathlib import Path
 
@@ -50,8 +51,8 @@ COL_EXCESS='Excedente estimado'
 st.markdown('''<style>
 /* Colores del tema. Oscuro por defecto; el script THEME/SIDE_POPOVER_JS pone html.theme-light
    cuando el fondo de la app es claro (el usuario lo cambia en el menú ⋮ → Light / Dark). */
-:root {--card:#172235;--line:#2B3B54;--muted:#A9B7CC;--good:#86BF8F;--bad:#E3836F;}
-html.theme-light {--card:#FFFFFF;--line:#D3DBE7;--muted:#5A6880;--good:#3F8A55;--bad:#C0533D;}
+:root {--card:#172235;--line:#2B3B54;--grid:#4A5F80;--muted:#A9B7CC;--good:#86BF8F;--bad:#E3836F;}
+html.theme-light {--card:#FFFFFF;--line:#D3DBE7;--grid:#A9B6CA;--muted:#5A6880;--good:#3F8A55;--bad:#C0533D;}
 [data-testid="stHeader"] {background:transparent;}
 /* El header es invisible pero queda encima de las pestañas: deja pasar los clics, menos en sus botones. */
 [data-testid="stHeader"], [data-testid="stHeader"] * {pointer-events:none;}
@@ -113,6 +114,15 @@ html.side-pop [data-testid="stPopoverBody"] {transform:translate(var(--pop-x),va
 .notice{padding:0.55rem .8rem;background:var(--card);border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:.84rem;}
 .sidebrand{font-size:1.1rem;font-weight:800;border-bottom:1px solid var(--line);padding:0 0 10px;margin:-1.75rem 2.5rem 8px 0;} /* sube a la fila del botón «« (que está a la derecha) */
 .small-caption{font-size:.92rem;color:var(--muted);margin:0 0 18px;}
+/* Tabla del plan (HTML): líneas más marcadas que las de st.dataframe y títulos en dos líneas. */
+.plan-wrap {max-height:520px;overflow:auto;border:1px solid var(--grid);border-radius:8px;}
+.plan-table {width:100%;border-collapse:separate;border-spacing:0;font-size:.86rem;}
+.plan-table th {position:sticky;top:0;z-index:1;background:var(--card);color:var(--muted);font-weight:600;
+  text-align:center;vertical-align:bottom;line-height:1.2;padding:7px 8px;border-bottom:2px solid var(--grid);border-right:1px solid var(--grid);}
+.plan-table td {padding:6px 8px;border-bottom:1px solid var(--grid);border-right:1px solid var(--grid);white-space:nowrap;}
+.plan-table th:last-child, .plan-table td:last-child {border-right:none;}
+.plan-table td.c {text-align:center;}
+.plan-table tbody tr:hover td {background:rgba(111,156,242,.10);}
 </style>''',unsafe_allow_html=True)
 
 
@@ -191,6 +201,20 @@ def load_plan(base):
         return name,prepare_plan(read_plan(buf),base)
     path=next((BASE/'data'/n for n in PLAN_BOOKS if (BASE/'data'/n).is_file()),None)
     return (path.name,prepare_plan(read_plan(path.read_bytes()),base)) if path else (None,None)
+
+
+def plan_table_html(d, spec):
+    """Tabla del plan en HTML: st.dataframe no deja títulos en dos líneas ni líneas más marcadas.
+    Encabezado fijo al hacer scroll; números centrados con coma de miles fija."""
+    def cell(v,kind):
+        if kind in ('num','signed'):
+            if pd.isna(v): return '<td class="c">—</td>'
+            return f'<td class="c">{v:+,.0f}</td>' if kind=='signed' else f'<td class="c">{v:,.0f}</td>'
+        return f'<td class="{"c" if kind=="center" else ""}">{escape(str(v)) if pd.notna(v) else ""}</td>'
+    head=''.join(f'<th title="{escape(tip)}">{label}</th>' for _,_,label,tip,_ in spec)
+    rows=''.join('<tr>'+''.join(cell(r[c],kind) for c,_,_,_,kind in spec)+'</tr>'
+                 for r in d[[c for c,*_ in spec]].to_dict('records'))
+    return f'<div class="plan-wrap"><table class="plan-table"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
 
 
 def empty_fig(title=None):
@@ -600,40 +624,33 @@ else:
     shown=p if not sel_actions else p[p.accion.isin(sel_actions)]
     shown=shown.sort_values(['accion','valor_inmovilizado'],ascending=[True,False])
     shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)))
-    # En el plan de meses futuros no hay stock real: se muestra el disponible estimado, cuánto pedir
-    # y cuánto sobra. En el plan de prueba (oct–dic 2025) se queda el stock real y la diferencia con signo.
-    col_stock='Disponible (estimado)' if is_forecast else 'Stock actual'
-    shown=shown.rename(columns={'product_name':'Producto','stock':col_stock,'ventas_esperadas':'Ventas esperadas',
-                                'stock_recomendado':'Stock recomendado','diferencia':'Sobra (+) / Falta (−)',
-                                'pedido':'Pedido sugerido','sobra':'Sobra','traslado':'Traslado','accion':COL_ACTION})
-    last_cols=['Traslado','Pedido sugerido','Sobra'] if is_forecast else ['Sobra (+) / Falta (−)']
-    cols=['Producto',COL_REGION,col_stock,'Ventas esperadas','Stock recomendado',*last_cols,COL_ACTION]
+    # Columnas: (columna del plan, nombre completo, título en la tabla con salto de línea, ayuda, tipo).
+    # En el plan de meses futuros no hay stock real: el disponible es estimado y se muestra cuánto pedir,
+    # cuánto sobra después de trasladar y a dónde se traslada. En el plan de prueba (oct–dic 2025) se
+    # queda el stock real y la diferencia con signo.
+    if is_forecast:
+        spec=[('product_name','Producto','Producto','', 'text'),
+              ('Región',COL_REGION,COL_REGION,'', 'center'),
+              ('stock','Stock disponible','Stock<br>disponible','Estimado: lo que sobró del mes anterior (enero: sobrante de diciembre 2025).','num'),
+              ('ventas_esperadas','Ventas esperadas','Ventas<br>esperadas','Forecast del modelo para este mes.','num'),
+              ('stock_recomendado','Stock ideal','Stock<br>ideal','Ventas esperadas + colchón de seguridad de la región.','num'),
+              ('sobra','Sobrante','Sobrante','Lo que sigue sobrando después del traslado: va a descuento.','num'),
+              ('pedido','Pedido','Pedido','Lo que hay que pedir a China para este mes, después de los traslados.','num'),
+              ('accion',COL_ACTION,COL_ACTION,'', 'text'),
+              ('traslado','Trasladar','Trasladar','Envía = esta región manda lo que le sobra. Recibe = le llega de otra región. Unidades entre paréntesis.','text')]
+    else:
+        spec=[('product_name','Producto','Producto','', 'text'),
+              ('Región',COL_REGION,COL_REGION,'', 'center'),
+              ('stock','Stock actual','Stock<br>actual','','num'),
+              ('ventas_esperadas','Ventas esperadas','Ventas<br>esperadas','Forecast del modelo para este mes.','num'),
+              ('stock_recomendado','Stock ideal','Stock<br>ideal','Ventas esperadas + colchón de seguridad de la región.','num'),
+              ('diferencia','Sobra (+) / Falta (−)','Sobra (+) /<br>Falta (−)','','signed'),
+              ('accion',COL_ACTION,COL_ACTION,'', 'text')]
     with st.container(border=True):
         coltitle,download=st.columns([3,1],vertical_alignment='center')
         with coltitle:st.subheader('Plan de acciones por producto y región')
         with download:
-            st.download_button('Descargar plan CSV',data=shown[cols].to_csv(index=False).encode('utf-8-sig'),
+            csv=shown[[c for c,*_ in spec]].rename(columns={c:full for c,full,*_ in spec})
+            st.download_button('Descargar plan CSV',data=csv.to_csv(index=False).encode('utf-8-sig'),
                                file_name=f'DanuStore_plan_{int(p.year.iloc[0])}_{plan_month:02d}.csv',mime='text/csv',use_container_width=True)
-        # Unidades centradas y con coma de miles fija ('localized' sale con punto en navegadores en español).
-        units=[col_stock,'Ventas esperadas','Stock recomendado','Pedido sugerido','Sobra']
-        fmt={c:'{:,.0f}' for c in units if c in cols}
-        if not is_forecast: fmt['Sobra (+) / Falta (−)']='{:+,.0f}'
-        plan_style=shown[cols].style.format(fmt)
-        st.dataframe(plan_style,hide_index=True,use_container_width=True,height=520,
-            column_config={'Producto':st.column_config.TextColumn('Producto',width=140 if is_forecast else 150),
-                           COL_REGION:st.column_config.TextColumn(COL_REGION,width=72,alignment='center'),
-                           # Con 8 columnas se usan títulos cortos (el nombre completo sale en la ayuda y en el CSV).
-                           col_stock:st.column_config.NumberColumn('Disponible (est.)' if is_forecast else col_stock,width=100 if is_forecast else 90,alignment='center',
-                               help='Lo que sobró del mes anterior (enero: sobrante de diciembre 2025). Es estimado.' if is_forecast else None),
-                           'Ventas esperadas':st.column_config.NumberColumn('Ventas esp.' if is_forecast else 'Ventas esperadas',width=85 if is_forecast else 105,alignment='center',
-                               help='Forecast del modelo para este mes.'),
-                           'Stock recomendado':st.column_config.NumberColumn('Stock recom.' if is_forecast else 'Stock recomendado',width=95 if is_forecast else 115,alignment='center',
-                               help='Ventas esperadas + colchón de seguridad de la región.'),
-                           'Pedido sugerido':st.column_config.NumberColumn('Pedido',width=75,alignment='center',
-                               help='Lo que hay que pedir a China para este mes, después de los traslados.'),
-                           'Traslado':st.column_config.TextColumn('Traslado',width=190,
-                               help='Envía = esta región manda lo que le sobra. Recibe = le llega de otra región. Unidades entre paréntesis.'),
-                           'Sobra':st.column_config.NumberColumn('Sobra',width=65,alignment='center',
-                               help='Lo que sigue sobrando después del traslado: va a descuento.'),
-                           'Sobra (+) / Falta (−)':st.column_config.NumberColumn('Sobra (+) / Falta (−)',width=130,alignment='center'),
-                           COL_ACTION:st.column_config.TextColumn(COL_ACTION,width=160)})
+        st.markdown(plan_table_html(shown,spec),unsafe_allow_html=True)
