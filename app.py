@@ -4,7 +4,8 @@ Ejecutar: streamlit run app.py
 Instalar: pip install -r requirements.txt
 
 El tablero predictivo lee el Excel que genera el notebook del Random Forest
-(Plan_RF_oct_dic_2025.xlsx): pronóstico, stock recomendado y acción ya vienen calculados.
+(Plan_ene_mar_2026.xlsx, sección 11 del notebook v4): pronóstico, stock recomendado,
+pedido sugerido y acción ya vienen calculados. También acepta el plan de prueba Plan_RF_oct_dic_2025.xlsx.
 """
 from __future__ import annotations
 import calendar
@@ -17,7 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
 
-from data_utils import (prepare_data,subset,region_rotation,sold_out_products,
+from data_utils import (prepare_data,sales_window,subset,region_rotation,sold_out_products,
                         low_rotation_products,build_purchase_plan,
                         action_for_product,MONTH_NAMES,next_month,cut_history,REGION_SHORT,REGION_ORDER,
                         kpi_cards,rotation_status,STATUS_LABELS,prepare_plan,plan_kpis,forecast_vs_last_year,ACTION_ORDER)
@@ -25,7 +26,8 @@ from data_utils import (prepare_data,subset,region_rotation,sold_out_products,
 st.set_page_config(page_title='DanuStore · Inventario y compras',page_icon='📦',layout='wide',initial_sidebar_state='expanded')
 BASE=Path(__file__).resolve().parent
 DEFAULT_BOOKS=('Base_final_v2.xlsx', 'Base_final.xlsx')
-PLAN_BOOK='Plan_RF_oct_dic_2025.xlsx'
+# El primero que exista en data/. El de ene–mar 2026 es el pronóstico real; el de oct–dic 2025 fue la prueba.
+PLAN_BOOKS=('Plan_ene_mar_2026.xlsx','Plan_RF_oct_dic_2025.xlsx')
 BOOK_SNAPSHOT_HASHES={
     'Base_final_v2.xlsx': '75860ab833a29cccc68cf9ed8dc50c4f4f67f6e2ea0d415ef3eb3f5762013853',
     'Base_final.xlsx': '0825dd11fb572fb36a566f2a16343c3d2761017861b44e66260a5fb7751a687a',
@@ -178,16 +180,17 @@ def load_default(book_path: Path, book_version: tuple[int, int]):
 
 @st.cache_data(show_spinner=False)
 def read_plan(buf:bytes):
-    return prepare_plan(pd.read_excel(BytesIO(buf)))
+    return pd.read_excel(BytesIO(buf))
 
 
-def load_plan():
-    """Orden: archivo subido en esta sesión > copia local en data/ > None (se pide en el tablero)."""
+def load_plan(base):
+    """Orden: archivo subido en esta sesión > copia local en data/ > None (se pide en el tablero).
+    La base completa el año y la categoría cuando el plan no los trae (plan de 2026)."""
     if 'plan_upload' in st.session_state:
         name,buf=st.session_state['plan_upload']
-        return name,read_plan(buf)
-    path=BASE/'data'/PLAN_BOOK
-    return (path.name,read_plan(path.read_bytes())) if path.is_file() else (None,None)
+        return name,prepare_plan(read_plan(buf),base)
+    path=next((BASE/'data'/n for n in PLAN_BOOKS if (BASE/'data'/n).is_file()),None)
+    return (path.name,prepare_plan(read_plan(path.read_bytes()),base)) if path else (None,None)
 
 
 def empty_fig(title=None):
@@ -329,7 +332,7 @@ except Exception as exc:
     st.stop()
 
 try:
-    plan_name,plan_df=load_plan()
+    plan_name,plan_df=load_plan(df) if df is not None else (None,None)
 except Exception as exc:
     st.error(f'No se pudo cargar el plan: {exc}')
     st.session_state.pop('plan_upload',None)
@@ -396,15 +399,22 @@ with st.sidebar:
     if page==PAGE_SALES:
         sel_months=multi_filter('Mes',list(range(1,13)),'month_des',fmt=lambda m:MONTH_NAMES[m],todos='Todos')
     else:
-        # El plan trae solo los meses que predijo el modelo (oct–dic 2025).
-        plan_months=sorted(plan_df.mes_num.unique().astype(int).tolist()) if plan_df is not None else [10,11,12]
+        # El plan trae solo los meses que predijo el modelo (ene–mar 2026).
+        plan_months=sorted(plan_df.mes_num.unique().astype(int).tolist()) if plan_df is not None else [1,2,3]
         plan_month=single_filter('Mes del plan',plan_months,'plan_month',plan_months[0],fmt=lambda m:MONTH_NAMES[m])
         sel_actions=multi_filter(COL_ACTION,ACTION_ORDER,'act',todos='Todas')
-        # Años anteriores para la gráfica de forecast. El año del plan siempre se ve; por default no se compara con ninguno.
-        plan_year=int(plan_df.year.max()) if plan_df is not None else all_years[-1]
-        past_years=[y for y in reversed(all_years) if y<plan_year]
+        # La gráfica muestra 12 meses que terminan en el último mes pronosticado. "Comparar con" pone encima
+        # los mismos 12 meses de 1, 2… años antes (solo los que tienen ventas en la base). Default: ninguno.
+        if plan_df is not None:
+            end_y,end_m=plan_df[['year','mes_num']].astype(int).sort_values(['year','mes_num']).iloc[-1]
+        else:
+            end_y,end_m=all_years[-1]+1,3
+        def window_label(k):
+            first=pd.Period(year=end_y-k,month=end_m,freq='M')-11
+            return f'{MONTH_NAMES[first.month]} {first.year} – {MONTH_NAMES[end_m]} {end_y-k}'
+        past_windows=[k for k in range(1,end_y-all_years[0]+1) if end_y-k>=all_years[0]]
         st.session_state.setdefault('fc_years',[])
-        comp_years=multi_filter('Comparar con',past_years,'fc_years',todos='Ninguno')
+        comp_years=multi_filter('Comparar con',past_windows,'fc_years',fmt=window_label,todos='Ninguno')
     def reset_filters():
         # Se asignan valores vacíos (no se borran) para que los chips también se vean sin seleccionar.
         for k in ('region','cat','subcat','month_des','act','fc_years'):
@@ -487,7 +497,7 @@ else:
     if plan_df is None:
         _,mid,_=st.columns([1,1.4,1])
         with mid:
-            st.file_uploader('Sube el plan del modelo (Plan_RF_oct_dic_2025.xlsx)',type=['xlsx'],key='plan_first',
+            st.file_uploader('Sube el plan del modelo (Plan_ene_mar_2026.xlsx)',type=['xlsx'],key='plan_first',
                              on_change=remember_upload,args=('plan_first','plan_upload'))
             st.caption('Es el Excel que genera el notebook del Random Forest. Solo se pide una vez.')
         st.stop()
@@ -498,6 +508,7 @@ else:
     if p.empty:
         st.warning('No hay registros para los filtros seleccionados.');st.stop()
     k=plan_kpis(p)
+    is_forecast='disponible' in plan_df  # plan de meses futuros: el stock es estimado y "Reabastecer" = hay que pedir
     fy=forecast_vs_last_year(p,subset(df,None,regions,cats,subs))
     mname=f'{MONTH_NAMES[plan_month]} {int(p.year.iloc[0])}'
     cards=[
@@ -511,6 +522,11 @@ else:
         kpi_card('Descuento','producto-región',f'{k["Aplicar descuento a la prenda"]["n"]:,}',
                  f'{compact(k["Aplicar descuento a la prenda"]["valor"],True)} inmovilizados',
                  '','Sobra stock y ninguna otra región lo necesita: promover o dar descuento para recuperar el dinero. Valor a precio de lista.'),
+        kpi_card('Pedido sugerido','unidades',compact(k['pedido']),
+                 f'{k["Reabastecer stock"]["n"]:,} producto-región por pedir',
+                 '','Unidades a pedir para llegar al stock recomendado en '+mname+'. El disponible es estimado: '
+                 'enero parte de lo que sobró en diciembre 2025 y cada mes de lo que sobra del anterior.')
+        if is_forecast else
         kpi_card('Reabastecer','producto-región',f'{k["Reabastecer stock"]["n"]:,}',
                  'Riesgo de agotado',
                  '','Producto-región con stock por debajo de lo recomendado.'),
@@ -519,45 +535,54 @@ else:
 
     with st.container(border=True):
         st.subheader('Comparación ventas contra forecast por mes')
-        # Un eje de Ene a Dic: el año actual siempre (real hasta antes del pronóstico + forecast del modelo)
-        # y, si se eligen, los años anteriores en gris para comparar la misma temporada.
-        hist=subset(df,None,regions,cats,subs).groupby('date',as_index=False)['units_sold'].sum().sort_values('date')
-        hist=hist.assign(year=hist.date.dt.year,mes_num=hist.date.dt.month)
+        # 12 meses que terminan en el último mes pronosticado (ene–mar 2026 → abr 2025 a mar 2026):
+        # ventas reales hasta antes del pronóstico y luego el forecast del modelo. Si se elige en
+        # "Comparar con", los mismos 12 meses de años antes van en gris.
+        hist=subset(df,None,regions,cats,subs)
         pf=plan_df
         if regions: pf=pf[pf.region.isin(regions)]
         if cats: pf=pf[pf.category_es.isin(cats)]
         if subs: pf=pf[pf.subcategory.isin(subs)]
-        fc=pf.groupby(['year','mes_num'],as_index=False)['ventas_esperadas'].sum().sort_values(['year','mes_num'])
-        cur_year=int(fc.year.max()) if len(fc) else int(hist.year.max())
-        fc=fc[fc.year==cur_year]
-        fc_start=int(fc.mes_num.min()) if len(fc) else 13
+        periods=pd.period_range(end=pd.Period(year=int(end_y),month=int(end_m),freq='M'),periods=12,freq='M')
+        pos_of={pr:i for i,pr in enumerate(periods)}
+        fc=pf.groupby(['year','mes_num'],as_index=False)['ventas_esperadas'].sum()
+        fc['pos']=[pos_of.get(pd.Period(year=int(y),month=int(m),freq='M')) for y,m in zip(fc.year,fc.mes_num)]
+        fc=fc.dropna(subset=['pos']).sort_values('pos')
+        fc_start=int(fc.pos.min()) if len(fc) else 12
+        fc_lbl=lambda y,m:f'{MONTH_NAMES[m]} {y}'
         fig=go.Figure()
         shown_y=[]
-        for i,y in enumerate(sorted(comp_years or [],reverse=True)):  # años elegidos en "Comparar con" (barra lateral)  # el más reciente más marcado
-            h=hist[hist.year==y]; shown_y+=h.units_sold.tolist()
-            fig.add_trace(go.Scatter(x=h.mes_num,y=h.units_sold,mode='lines+markers',name=f'Ventas reales {y}',customdata=h.mes_num.map(MONTH_NAMES),
+        for i,kk in enumerate(sorted(comp_years or [])):  # periodos elegidos en "Comparar con"; el más reciente más marcado
+            h=sales_window(hist,int(end_y)-kk,int(end_m)); shown_y+=h.units_sold.tolist()
+            fig.add_trace(go.Scatter(x=h.pos,y=h.units_sold,mode='lines+markers',name=f'Ventas reales {window_label(kk)}',
+                customdata=[fc_lbl(y,m) for y,m in zip(h.year,h.mes_num)],
                 line=dict(color=MUTED,width=2),marker=dict(size=5),opacity=max(0.85-0.25*i,0.35),
-                hovertemplate=f'%{{customdata}} {y}: %{{y:,.0f}} uds<extra></extra>'))
+                hovertemplate='%{customdata}: %{y:,.0f} uds<extra></extra>'))
         # En los meses pronosticados solo se muestra el forecast (no la venta real de ese mes).
-        cur=hist[(hist.year==cur_year)&(hist.mes_num<fc_start)]; shown_y+=cur.units_sold.tolist()
-        fig.add_trace(go.Scatter(x=cur.mes_num,y=cur.units_sold,mode='lines+markers',name=f'Ventas reales {cur_year}',customdata=cur.mes_num.map(MONTH_NAMES),
-            line=dict(color=BLUE,width=3),hovertemplate=f'%{{customdata}} {cur_year}: %{{y:,.0f}} uds<extra></extra>'))
+        cur=sales_window(hist,int(end_y),int(end_m)); cur=cur[cur.pos<fc_start]; shown_y+=cur.units_sold.tolist()
+        real_lbl=f'{fc_lbl(cur.year.iloc[0],cur.mes_num.iloc[0])} – {fc_lbl(cur.year.iloc[-1],cur.mes_num.iloc[-1])}' if len(cur) else ''
+        fig.add_trace(go.Scatter(x=cur.pos,y=cur.units_sold,mode='lines+markers',name=f'Ventas reales {real_lbl}',
+            customdata=[fc_lbl(y,m) for y,m in zip(cur.year,cur.mes_num)],
+            line=dict(color=BLUE,width=3),hovertemplate='%{customdata}: %{y:,.0f} uds<extra></extra>'))
         if len(fc):
             shown_y+=fc.ventas_esperadas.tolist()
             if len(cur):  # une el último mes real con el primer mes pronosticado
-                fig.add_trace(go.Scatter(x=[cur.mes_num.iloc[-1],fc.mes_num.iloc[0]],y=[cur.units_sold.iloc[-1],fc.ventas_esperadas.iloc[0]],
+                fig.add_trace(go.Scatter(x=[cur.pos.iloc[-1],fc.pos.iloc[0]],y=[cur.units_sold.iloc[-1],fc.ventas_esperadas.iloc[0]],
                     mode='lines',line=dict(color=PURPLE,width=3,dash='dot'),showlegend=False,hoverinfo='skip'))
-            fig.add_trace(go.Scatter(x=fc.mes_num,y=fc.ventas_esperadas,mode='lines+markers+text',name=f'Forecast del modelo {cur_year}',customdata=fc.mes_num.map(MONTH_NAMES),
+            fc_name=f'{fc_lbl(int(fc.year.iloc[0]),int(fc.mes_num.iloc[0]))} – {fc_lbl(int(fc.year.iloc[-1]),int(fc.mes_num.iloc[-1]))}'
+            fig.add_trace(go.Scatter(x=fc.pos,y=fc.ventas_esperadas,mode='lines+markers+text',name=f'Forecast del modelo {fc_name}',
+                customdata=[fc_lbl(int(y),int(m)) for y,m in zip(fc.year,fc.mes_num)],
                 line=dict(color=PURPLE,width=3,dash='dot'),marker=dict(color=PURPLE,size=11,symbol='diamond'),
                 text=[compact(v) for v in fc.ventas_esperadas],textfont=dict(size=14),textposition='top center',
-                hovertemplate=f'%{{customdata}} {cur_year}: %{{y:,.0f}} uds (forecast)<extra></extra>'))
-            # La línea roja marca dónde termina el entrenamiento: desde ahí es pronóstico.
+                hovertemplate='%{customdata}: %{y:,.0f} uds (forecast)<extra></extra>'))
+            # La línea roja marca dónde termina lo real: desde ahí es pronóstico.
             fig.add_vline(x=fc_start-0.5,line_color='#F16363',line_dash='dash',line_width=1.6)
         fig=style_fig(fig,height=300)
         # Ejes más grandes y en negritas (comentario de la maestra); va después de style_fig para no perderse.
+        # El año solo se escribe en el primer mes y en enero para que quepan los 12 meses.
+        ticks=[f'{MONTH_NAMES[pr.month]}<br>{pr.year}' if i==0 or pr.month==1 else MONTH_NAMES[pr.month] for i,pr in enumerate(periods)]
         fig.update_xaxes(title=dict(text='<b>Mes</b>',font=dict(size=18)),tickfont=dict(size=16),
-                         tickmode='array',tickvals=list(range(1,13)),ticktext=[MONTH_NAMES[m] for m in range(1,13)],
-                         range=[0.6,12.6])
+                         tickmode='array',tickvals=list(range(12)),ticktext=ticks,range=[-0.4,11.6])
         # Eje Y en miles con "k" (800k, 900k, 1000k): Plotly escribiría "1M" y Leo prefiere 1000k.
         y_lo,y_hi=min(shown_y)*0.93,max(shown_y)*1.07  # aire arriba para las etiquetas del forecast
         y_ticks=list(range(-(-int(y_lo)//100_000)*100_000,int(y_hi)+1,100_000))  # múltiplos de 100k dentro del rango
@@ -567,10 +592,15 @@ else:
 
     shown=p if not sel_actions else p[p.accion.isin(sel_actions)]
     shown=shown.sort_values(['accion','valor_inmovilizado'],ascending=[True,False])
-    shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)))
-    shown=shown.rename(columns={'product_name':'Producto','stock':'Stock actual','ventas_esperadas':'Ventas esperadas',
-                                'stock_recomendado':'Stock recomendado','diferencia':'Sobra (+) / Falta (−)','accion':COL_ACTION})
-    cols=['Producto',COL_REGION,'Stock actual','Ventas esperadas','Stock recomendado','Sobra (+) / Falta (−)',COL_ACTION]
+    shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)),sobra=shown.diferencia.clip(lower=0))
+    # En el plan de meses futuros no hay stock real: se muestra el disponible estimado, cuánto pedir
+    # y cuánto sobra. En el plan de prueba (oct–dic 2025) se queda el stock real y la diferencia con signo.
+    col_stock='Disponible (estimado)' if is_forecast else 'Stock actual'
+    shown=shown.rename(columns={'product_name':'Producto','stock':col_stock,'ventas_esperadas':'Ventas esperadas',
+                                'stock_recomendado':'Stock recomendado','diferencia':'Sobra (+) / Falta (−)',
+                                'pedido':'Pedido sugerido','sobra':'Sobra','accion':COL_ACTION})
+    last_cols=['Pedido sugerido','Sobra'] if is_forecast else ['Sobra (+) / Falta (−)']
+    cols=['Producto',COL_REGION,col_stock,'Ventas esperadas','Stock recomendado',*last_cols,COL_ACTION]
     with st.container(border=True):
         coltitle,download=st.columns([3,1],vertical_alignment='center')
         with coltitle:st.subheader('Plan de acciones por producto y región')
@@ -578,13 +608,20 @@ else:
             st.download_button('Descargar plan CSV',data=shown[cols].to_csv(index=False).encode('utf-8-sig'),
                                file_name=f'DanuStore_plan_{int(p.year.iloc[0])}_{plan_month:02d}.csv',mime='text/csv',use_container_width=True)
         # Unidades centradas y con coma de miles fija ('localized' sale con punto en navegadores en español).
-        units=['Stock actual','Ventas esperadas','Stock recomendado']
-        plan_style=shown[cols].style.format({**{c:'{:,.0f}' for c in units},'Sobra (+) / Falta (−)':'{:+,.0f}'})
+        units=[col_stock,'Ventas esperadas','Stock recomendado','Pedido sugerido','Sobra']
+        fmt={c:'{:,.0f}' for c in units if c in cols}
+        if not is_forecast: fmt['Sobra (+) / Falta (−)']='{:+,.0f}'
+        plan_style=shown[cols].style.format(fmt)
         st.dataframe(plan_style,hide_index=True,use_container_width=True,height=520,
             column_config={'Producto':st.column_config.TextColumn('Producto',width=150),
                            COL_REGION:st.column_config.TextColumn(COL_REGION,width=72,alignment='center'),
-                           'Stock actual':st.column_config.NumberColumn('Stock actual',width=90,alignment='center'),
+                           col_stock:st.column_config.NumberColumn(col_stock,width=125 if is_forecast else 90,alignment='center',
+                               help='Lo que sobró del mes anterior (enero: sobrante de diciembre 2025). Es estimado.' if is_forecast else None),
                            'Ventas esperadas':st.column_config.NumberColumn('Ventas esperadas',width=105,alignment='center'),
                            'Stock recomendado':st.column_config.NumberColumn('Stock recomendado',width=115,alignment='center'),
+                           'Pedido sugerido':st.column_config.NumberColumn('Pedido sugerido',width=105,alignment='center',
+                               help='Stock recomendado − disponible. Lo que hay que pedir para este mes.'),
+                           'Sobra':st.column_config.NumberColumn('Sobra',width=70,alignment='center',
+                               help='Disponible − stock recomendado, si es mayor que 0.'),
                            'Sobra (+) / Falta (−)':st.column_config.NumberColumn('Sobra (+) / Falta (−)',width=130,alignment='center'),
                            COL_ACTION:st.column_config.TextColumn(COL_ACTION,width=160)})
