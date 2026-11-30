@@ -244,23 +244,81 @@ def action_for_product(row, threshold_days=120):
 
 # ---------- Plan de inventario (Excel que genera el notebook del Random Forest) ----------
 ACTION_ORDER=['Trasladar a otra región','Aplicar descuento a la prenda','Reabastecer stock','Mantener el nivel de stock']
-PLAN_COLUMNS={'product_id','product_name','category','subcategory','region','year','mes_num','stock',
+PLAN_COLUMNS={'product_id','product_name','subcategory','region','mes_num',
               'ventas_esperadas','stock_recomendado','valor_inmovilizado','estado','accion'}
 
 
-def prepare_plan(df: pd.DataFrame) -> pd.DataFrame:
-    """Valida y limpia el Excel Plan_RF. Solo se usan las columnas esenciales."""
+def prepare_plan(df: pd.DataFrame, base: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Valida y limpia el Excel del plan. Acepta los dos formatos del notebook:
+
+    - Plan_RF_oct_dic_2025.xlsx: prueba con meses pasados; trae year, category y el stock real.
+    - Plan_ene_mar_2026.xlsx (sección 11 del notebook v4): pronóstico de meses futuros. No hay stock real,
+      así que trae `disponible` (estimado: lo que sobró del mes anterior; enero = sobrante de dic-2025)
+      y `pedido` (stock recomendado − disponible). No trae year ni category: el año es el siguiente
+      al último de la base y la categoría sale de la base por product_id.
+    """
     missing=PLAN_COLUMNS-set(df.columns)
+    if 'stock' not in df.columns and 'disponible' not in df.columns: missing|={'stock o disponible'}
     if missing: raise ValueError('El plan no contiene estas columnas: '+', '.join(sorted(missing)))
-    d=df[sorted(PLAN_COLUMNS)].copy()
-    for c in ('product_id','year','mes_num','stock','ventas_esperadas','stock_recomendado','valor_inmovilizado'):
+    d=df.copy()
+    is_forecast='disponible' in d.columns
+    if is_forecast:
+        d['stock']=d['disponible']  # stock estimado al inicio del mes
+        if 'pedido' not in d: d['pedido']=(d.stock_recomendado-d.disponible).clip(lower=0)
+    else:
+        d['pedido']=0
+    if 'year' not in d:
+        if base is None: raise ValueError('El plan no trae year y no hay base para deducirlo')
+        d['year']=int(base.year.max())+1
+    if 'category' not in d:
+        if base is None: raise ValueError('El plan no trae category y no hay base para deducirla')
+        d['category']=d.product_id.map(base.drop_duplicates('product_id').set_index('product_id').category)
+    for c in ('product_id','year','mes_num','stock','ventas_esperadas','stock_recomendado','valor_inmovilizado','pedido'):
         d[c]=pd.to_numeric(d[c],errors='coerce')
     d=d.dropna(subset=['product_id','mes_num','stock','stock_recomendado'])
+    d['year']=d.year.astype(int)
     d['category_es']=d['category'].replace(CATS_ES)
     # Sobra (+) o falta (−) contra el stock recomendado.
     d['diferencia']=(d.stock-d.stock_recomendado).round().astype(int)
+    # Traslados entre regiones (celda 11.1 del notebook): la región que sobra manda primero a la que falta
+    # y a China solo se pide lo que sigue faltando. Planes sin traslados → 0 y texto vacío.
+    for c in ('envia','recibe'):
+        d[c]=pd.to_numeric(d[c],errors='coerce').fillna(0) if c in d else 0
+    for c in ('envia_a','recibe_de'):
+        d[c]=d[c].fillna('').astype(str) if c in d else ''
+    d['traslado']=[_transfer_text(e,ea,r,rd) for e,ea,r,rd in zip(d.envia,d.envia_a,d.recibe,d.recibe_de)]
+    # Lo que sigue sobrando después del traslado (si el plan no trae traslados, es lo que sobra contra el recomendado).
+    d['sobra']=(pd.to_numeric(d['sobra_tras_traslado'],errors='coerce').fillna(0) if 'sobra_tras_traslado' in d
+                else d.diferencia.clip(lower=0))
     d['accion']=pd.Categorical(d.accion,categories=ACTION_ORDER,ordered=True)
     return d
+
+
+def _short_regions(txt: str) -> str:
+    for full,short in REGION_SHORT.items():
+        txt=txt.replace(full,short)
+    return txt
+
+
+def _transfer_text(envia, envia_a, recibe, recibe_de) -> str:
+    """'Envía → CDMX (900)' o 'Recibe ← Sureste (900); Sur (38)'; vacío si no hay traslado."""
+    if envia>0: return 'Envía → '+_short_regions(envia_a)
+    if recibe>0: return 'Recibe ← '+_short_regions(recibe_de)
+    return ''
+
+
+def sales_window(hist: pd.DataFrame, end_year: int, end_month: int, n: int = 12) -> pd.DataFrame:
+    """Ventas reales por mes en los n meses que terminan en end_year/end_month (los que no hay quedan fuera).
+
+    Devuelve `pos` = 0..n-1 (posición en el eje de la gráfica) para poder poner otro periodo encima.
+    """
+    end=pd.Period(year=end_year,month=end_month,freq='M')
+    periods=pd.period_range(end=end,periods=n,freq='M')
+    h=hist.assign(period=hist.date.dt.to_period('M')).groupby('period',as_index=False)['units_sold'].sum()
+    h=h[h.period.isin(periods)].copy()
+    h['pos']=h.period.map({p:i for i,p in enumerate(periods)})
+    h['year']=h.period.dt.year; h['mes_num']=h.period.dt.month
+    return h.sort_values('pos')
 
 
 def forecast_vs_last_year(p: pd.DataFrame, base: pd.DataFrame) -> dict:
@@ -284,6 +342,10 @@ def plan_kpis(p: pd.DataFrame) -> dict:
     for a in ACTION_ORDER:
         x=p[p.accion==a]
         out[a]={'n':int(len(x)),'valor':float(x.valor_inmovilizado.sum())}
+    # Unidades a pedir para llegar al stock recomendado (solo existe en el plan de meses futuros).
+    out['pedido']=float(p.pedido.sum()) if 'pedido' in p else 0.0
+    # Unidades que se mueven entre regiones (lo que se deja de pedir a China gracias al traslado).
+    out['traslado_uds']=float(p.envia.sum()) if 'envia' in p else 0.0
     out['reducen']={'n':out['Trasladar a otra región']['n']+out['Aplicar descuento a la prenda']['n'],
                     'valor':out['Trasladar a otra región']['valor']+out['Aplicar descuento a la prenda']['valor']}
     return out
