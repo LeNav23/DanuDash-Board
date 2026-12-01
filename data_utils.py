@@ -301,9 +301,9 @@ def _short_regions(txt: str) -> str:
 
 
 def _transfer_text(envia, envia_a, recibe, recibe_de) -> str:
-    """'Envía → CDMX (900)' o 'Recibe ← Sureste (900); Sur (38)'; vacío si no hay traslado."""
-    if envia>0: return 'Envía → '+_short_regions(envia_a)
-    if recibe>0: return 'Recibe ← '+_short_regions(recibe_de)
+    """'Manda 900 uds a: CDMX (900)' o 'Recibe 938 uds de: Sureste (900); Sur (38)'; vacío si no hay traslado."""
+    if envia>0: return f'Manda {envia:,.0f} uds a: '+_short_regions(envia_a)
+    if recibe>0: return f'Recibe {recibe:,.0f} uds de: '+_short_regions(recibe_de)
     return ''
 
 

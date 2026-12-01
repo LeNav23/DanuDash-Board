@@ -13,6 +13,7 @@ from hashlib import sha256
 from html import escape
 from io import BytesIO
 from pathlib import Path
+import re
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -129,10 +130,18 @@ html.side-pop [data-testid="stPopoverBody"] {transform:translate(var(--pop-x),va
 .plan-table td.c {text-align:center;}
 .plan-table td.good {color:var(--good);font-weight:700;} .plan-table td.bad {color:var(--bad);font-weight:700;}
 .plan-table td.muted {color:var(--muted);}
+/* Pedido y Sobrante: lo que la persona tiene que hacer (comentario de la maestra: guiar a dónde mirar). */
+.plan-table td.key {font-weight:700;font-size:.95rem;}
+.plan-table th {cursor:pointer;user-select:none;} .plan-table th:hover {background:rgba(111,156,242,.18);}
+.sort-arrow {display:inline-block;margin-left:3px;font-size:1em;color:#6F9CF2;}
 .bar-cell {display:flex;align-items:center;gap:6px;} .bar-cell > span {font-size:.8rem;min-width:30px;text-align:right;}
 .bar {flex:1;height:7px;border-radius:4px;background:var(--line);overflow:hidden;min-width:34px;}
 .bar span {display:block;height:100%;background:#4F7BE0;border-radius:4px;}
 .plan-table tbody tr:hover td {background:rgba(111,156,242,.10);}
+/* Traslado: verbo con color (sale = naranja, llega = verde), unidades y regiones en negritas. */
+.tr-out, .tr-in {font-weight:700;} .tr-out {color:#E0884A;} .tr-in {color:var(--good);}
+.tr-n {font-weight:700;font-size:.95rem;} .tr-reg {font-weight:700;}
+.plan-table td.wrap {white-space:normal;min-width:190px;max-width:240px;line-height:1.45;} .tr-part {white-space:nowrap;}
 </style>''',unsafe_allow_html=True)
 
 
@@ -173,6 +182,35 @@ if (!doc.getElementById('side-pop-script-v2')) {
       document.addEventListener('scroll', place, true);
     })();`;
   doc.head.appendChild(s);
+}
+// Ordenar las tablas HTML con clic en el encabezado (st.dataframe lo traía, la tabla HTML no).
+// 1er clic = menor a mayor, 2o = mayor a menor. Números usan data-v; texto en orden alfabético.
+// Vacíos (—) siempre al final. Si cambia un filtro, Streamlit redibuja la tabla en su orden normal.
+if (!doc.getElementById('table-sort-script-v1')) {
+  const t = doc.createElement('script');
+  t.id = 'table-sort-script-v1';
+  t.textContent = `
+    document.addEventListener('click', function(e){
+      const th = e.target.closest('.plan-table th');
+      if (!th) return;
+      const table = th.closest('table'), tbody = table.tBodies[0];
+      const col = [...th.parentNode.children].indexOf(th);
+      const asc = th.dataset.dir !== 'asc';
+      table.querySelectorAll('th').forEach(h => { h.dataset.dir=''; h.querySelector('.sort-arrow').textContent=''; });
+      th.dataset.dir = asc ? 'asc' : 'desc';
+      th.querySelector('.sort-arrow').textContent = asc ? '▲' : '▼';
+      const key = td => td.dataset.v !== undefined ? td.dataset.v : td.innerText.trim();
+      const rows = [...tbody.rows];
+      const numeric = rows.every(r => r.cells[col].dataset.v !== undefined);
+      rows.sort((a,b) => {
+        const x = key(a.cells[col]), y = key(b.cells[col]);
+        if (x === '' || y === '') return (x === '') - (y === '');
+        const d = numeric ? parseFloat(x) - parseFloat(y) : x.localeCompare(y, 'es', {numeric:true});
+        return asc ? d : -d;
+      });
+      rows.forEach(r => tbody.appendChild(r));
+    });`;
+  doc.head.appendChild(t);
 }
 </script>'''
 
@@ -217,24 +255,57 @@ def html_table(d, spec):
     """Tabla en HTML: st.dataframe no deja títulos en dos líneas ni líneas más marcadas.
     Encabezado fijo al hacer scroll; números centrados con coma de miles fija.
     spec = [(columna, nombre completo, título con <br>, ayuda, tipo)];
-    tipos: text, center, num, signed, delta (pts con color) y bar (% con barrita)."""
+    tipos: text, center, num, key (negritas, 0 en gris), signed, delta (pts con color), bar (% con barrita)
+    y html (tupla: html ya armado, valor para ordenar)."""
     def cell(v,kind):
         if kind=='delta':
-            if pd.isna(v): return '<td class="c muted">—</td>'
+            if pd.isna(v): return '<td class="c muted" data-v="">—</td>'
             cls='muted' if abs(v)<0.05 else ('good' if v>0 else 'bad')  # verde = la rotación subió
-            return f'<td class="c {cls}">{v:+.1f} pts</td>'
+            return f'<td class="c {cls}" data-v="{v}">{v:+.1f} pts</td>'
         if kind=='bar':
             w=0 if pd.isna(v) else max(0,min(100,v))
-            return (f'<td><div class="bar-cell"><div class="bar"><span style="width:{w:.0f}%"></span></div>'
+            return (f'<td data-v="{w}"><div class="bar-cell"><div class="bar"><span style="width:{w:.0f}%"></span></div>'
                     f'<span>{w:.0f}%</span></div></td>')
+        if kind=='key':  # número que pide una acción: negritas si hay algo que hacer, gris si es 0
+            if pd.isna(v) or v==0: return '<td class="c muted" data-v="0">0</td>'
+            return f'<td class="c key" data-v="{v}">{v:,.0f}</td>'
         if kind in ('num','signed'):
-            if pd.isna(v): return '<td class="c">—</td>'
-            return f'<td class="c">{v:+,.0f}</td>' if kind=='signed' else f'<td class="c">{v:,.0f}</td>'
+            if pd.isna(v): return '<td class="c" data-v="">—</td>'
+            return f'<td class="c" data-v="{v}">{v:+,.0f}</td>' if kind=='signed' else f'<td class="c" data-v="{v}">{v:,.0f}</td>'
+        if kind=='html':  # ya viene armado y escapado; v = (html, valor para ordenar)
+            return f'<td class="wrap" data-v="{v[1]}">{v[0]}</td>'
         return f'<td class="{"c" if kind=="center" else ""}">{escape(str(v)) if pd.notna(v) else ""}</td>'
-    head=''.join(f'<th title="{escape(tip)}">{label}</th>' for _,_,label,tip,_ in spec)
+    # Clic en el encabezado ordena (script table-sort-script-v1 dentro de SIDE_POPOVER_JS); data-v = valor numérico para ordenar.
+    head=''.join(f'<th title="{escape((tip+" · " if tip else "")+"Clic para ordenar")}">{label}<span class="sort-arrow"></span></th>'
+                 for _,_,label,tip,_ in spec)
     rows=''.join('<tr>'+''.join(cell(r[c],kind) for c,_,_,_,kind in spec)+'</tr>'
                  for r in d[[c for c,*_ in spec]].to_dict('records'))
     return f'<div class="plan-wrap"><table class="plan-table"><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>'
+
+
+def _transfer_parts(txt):
+    """'Ciudad de México (258); Sureste (88)' → [('CDMX',258),('Sureste',88)]."""
+    out=[]
+    for name,n in re.findall(r'([^;()]+?)\s*\((\d+)\)',txt or ''):
+        out.append((REGION_SHORT.get(name.strip(),name.strip()),int(n)))
+    return sorted(out,key=lambda x:-x[1])  # la región que más mueve primero
+
+
+def transfer_html(envia,envia_a,recibe,recibe_de):
+    """Celda de traslado en palabras: 'Manda 900 uds a CDMX' / 'Recibe 346 uds: 258 de Sur · 88 de Sureste'.
+    En la presentación no se entendió qué era el número entre paréntesis.
+    Si son varias regiones, el desglose va en una 2a línea para que la columna no se salga de la tabla."""
+    reg=lambda r:f'<span class="tr-reg">{escape(r)}</span>'
+    num=lambda n:f'<span class="tr-n">{n:,.0f} uds</span>'
+    if envia>0:
+        parts=_transfer_parts(envia_a)
+        if len(parts)==1: return f'<span class="tr-out">↗ Manda</span> {num(envia)} a {reg(parts[0][0])}'
+        return f'<span class="tr-out">↗ Manda</span> {num(envia)}<br>'+' · '.join(f'<span class="tr-part">{n:,} a {reg(r)}</span>' for r,n in parts)
+    if recibe>0:
+        parts=_transfer_parts(recibe_de)
+        if len(parts)==1: return f'<span class="tr-in">↘ Recibe</span> {num(recibe)} de {reg(parts[0][0])}'
+        return f'<span class="tr-in">↘ Recibe</span> {num(recibe)}<br>'+' · '.join(f'<span class="tr-part">{n:,} de {reg(r)}</span>' for r,n in parts)
+    return ''
 
 
 def empty_fig(title=None):
@@ -632,8 +703,12 @@ else:
         st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
 
     shown=p if not sel_actions else p[p.accion.isin(sel_actions)]
-    shown=shown.sort_values(['accion','valor_inmovilizado'],ascending=[True,False])
-    shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)))
+    # Primero las filas con traslado, de mayor a menor volumen (manda o recibe), como pidió la maestra;
+    # después el resto ordenado por acción y dinero inmovilizado.
+    shown=(shown.assign(_vol=shown[['envia','recibe']].max(axis=1))
+                .sort_values(['_vol','accion','valor_inmovilizado'],ascending=[False,True,False]).drop(columns='_vol'))
+    shown=shown.assign(Región=shown.region.map(lambda r:REGION_SHORT.get(r,r)),
+                       traslado_html=[(transfer_html(e,ea,r,rd),max(e,r)) for e,ea,r,rd in zip(shown.envia,shown.envia_a,shown.recibe,shown.recibe_de)])
     # Columnas: (columna del plan, nombre completo, título en la tabla con salto de línea, ayuda, tipo).
     # En el plan de meses futuros no hay stock real: el disponible es estimado y se muestra cuánto pedir,
     # cuánto sobra después de trasladar y a dónde se traslada. En el plan de prueba (oct–dic 2025) se
@@ -644,10 +719,10 @@ else:
               ('stock','Stock disponible','Stock<br>disponible','Estimado: lo que sobró del mes anterior (enero: sobrante de diciembre 2025).','num'),
               ('ventas_esperadas','Ventas esperadas','Ventas<br>esperadas','Forecast del modelo para este mes.','num'),
               ('stock_recomendado','Stock ideal','Stock<br>ideal','Ventas esperadas + colchón de seguridad de la región.','num'),
-              ('sobra','Sobrante','Sobrante','Lo que sigue sobrando después del traslado: va a descuento.','num'),
-              ('pedido','Pedido','Pedido','Lo que hay que pedir a China para este mes, después de los traslados.','num'),
+              ('sobra','Sobrante','Sobrante','Lo que sigue sobrando después del traslado: va a descuento.','key'),
+              ('pedido','Pedido','Pedido','Lo que hay que pedir a China para este mes, después de los traslados.','key'),
               ('accion',COL_ACTION,COL_ACTION,'', 'text'),
-              ('traslado','Trasladar','Trasladar','Envía = esta región manda lo que le sobra. Recibe = le llega de otra región. Unidades entre paréntesis.','text')]
+              ('traslado_html','Traslado entre regiones','Traslado entre<br>regiones','Manda = esta región le pasa lo que le sobra a otra. Recibe = le llega lo que le sobra a otra región (así se pide menos a China).','html')]
     else:
         spec=[('product_name','Producto','Producto','', 'text'),
               ('Región',COL_REGION,COL_REGION,'', 'center'),
@@ -660,7 +735,7 @@ else:
         coltitle,download=st.columns([3,1],vertical_alignment='center')
         with coltitle:st.subheader('Plan de acciones por producto y región')
         with download:
-            csv=shown[[c for c,*_ in spec]].rename(columns={c:full for c,full,*_ in spec})
+            csv=shown.assign(traslado_html=shown.traslado)[[c for c,*_ in spec]].rename(columns={c:full for c,full,*_ in spec})
             st.download_button('Descargar plan CSV',data=csv.to_csv(index=False).encode('utf-8-sig'),
                                file_name=f'DanuStore_plan_{int(p.year.iloc[0])}_{plan_month:02d}.csv',mime='text/csv',use_container_width=True)
         st.markdown(html_table(shown,spec),unsafe_allow_html=True)
