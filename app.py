@@ -15,6 +15,7 @@ from io import BytesIO
 from pathlib import Path
 import re
 
+import math
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -223,6 +224,24 @@ def compact(num, money=False):
     if abs(num)>=10_000:return f'{sign}{num/1_000:,.1f} mil'
     return f'{sign}{num:,.0f}'
 
+def nice_ticks(lo, hi, min_ticks=3):
+    """Ticks "redondos" (1, 2 o 5 × 10^n unidades) dentro de [lo, hi]: el paso más grande que deje al menos
+    3 ticks. Antes eran fijos cada 100k y con filtros chicos (p. ej. solo Sureste) no quedaba ninguno."""
+    top=10**math.ceil(math.log10(max(hi-lo,1)))
+    steps=[m*10**e for e in range(int(math.log10(top)),-1,-1) for m in (5,2,1)]  # de mayor a menor, mínimo 1 unidad
+    for step in steps:
+        ticks=list(range(math.ceil(lo/step)*step,math.floor(hi/step)*step+1,step))
+        if len(ticks)>=min_ticks: return ticks
+    return ticks
+
+
+def units_k(v):
+    """Unidades en miles con "k" (900k, 1000k; Leo no quiere "1M" ni comas). Debajo de 10 mil se ve el detalle (2.4k, 850)."""
+    if abs(v)>=10_000: return f'{v/1000:.0f}k'
+    if abs(v)>=1_000: return f'{v/1000:.1f}'.rstrip('0').rstrip('.')+'k'
+    return f'{v:.0f}'
+
+
 @st.cache_data(show_spinner=False)
 def read_book(buf:bytes):
     return prepare_data(pd.read_excel(BytesIO(buf)))
@@ -350,11 +369,21 @@ def chart_region(d):
 
 def chart_months(d):
     if d.empty:return empty_fig()
-    m=d.groupby('mes_num',as_index=False)[['stock','units_sold']].sum()
+    # Se agrupa por fecha (año + mes), no solo por mes: con "Ambos" años, enero 2024 y enero 2025 se
+    # sumaban en un solo punto y el stock salía al doble. Ahora los meses van seguidos (ene 2024 … dic 2025).
+    m=d.groupby('date',as_index=False)[['stock','units_sold']].sum().sort_values('date')
+    many_years=m.date.dt.year.nunique()>1
+    labels=[f'{MONTH_NAMES[t.month]}<br>{t.year}' if many_years and (i==0 or t.month==1 or len(m)<=12) else MONTH_NAMES[t.month]
+            for i,t in enumerate(m.date)]
+    hover=[f'{MONTH_NAMES[t.month]} {t.year}' for t in m.date]
+    pos=list(range(len(m)))
     fig=go.Figure()
-    fig.add_trace(go.Scatter(x=m.mes_num,y=m.stock,mode='lines+markers',name='Stock',line=dict(color=BLUE,width=3),marker=dict(size=6)))
-    fig.add_trace(go.Scatter(x=m.mes_num,y=m.units_sold,mode='lines+markers',name='Unidades vendidas',line=dict(color=PURPLE,width=3),marker=dict(size=6)))
-    fig.update_xaxes(tickvals=list(range(1,13)),ticktext=list(MONTH_NAMES.values()),title=None)
+    for col,name,color in (('stock','Stock',BLUE),('units_sold','Unidades vendidas',PURPLE)):
+        fig.add_trace(go.Scatter(x=pos,y=m[col],mode='lines+markers',name=name,line=dict(color=color,width=3),marker=dict(size=6),
+            customdata=hover,hovertemplate='%{customdata}: %{y:,.0f} uds<extra>'+name+'</extra>'))
+    # Con más de 12 meses no caben todas las etiquetas: solo cada 3 meses (Ene/Abr/Jul/Oct); el mouse da el mes exacto.
+    show=[i for i,t in enumerate(m.date) if len(m)<=12 or t.month%3==1]
+    fig.update_xaxes(tickmode='array',tickvals=show,ticktext=[labels[i] for i in show],range=[-0.5,len(m)-0.5],title=None)
     fig.update_yaxes(title='Unidades',tickformat='~s')
     return style_fig(fig,height=330)
 
@@ -476,8 +505,23 @@ with st.sidebar:
 
     # Cada filtro es un botón que abre una ventanita (popover) con chips; así todos
     # los filtros caben en la barra sin scroll. El botón muestra lo que está elegido.
+    # Las llaves de los filtros llevan un número de "generación" (region_0, region_1…). "Quitar filtros"
+    # sube ese número y así Streamlit crea chips nuevos y vacíos. Si solo se vaciaba session_state, los
+    # chips del navegador se quedaban con lo elegido antes y lo volvían a mandar en el siguiente clic
+    # (p. ej. al cambiar el mes del plan regresaban las regiones).
+    st.session_state.setdefault('filter_gen',0)
+    def fkey(name):
+        return f'{name}_{st.session_state.filter_gen}'
+    FILTER_NAMES=('region','cat','subcat','month_des','act','fc_years','year','plan_month')
+    # Streamlit borra el valor de un filtro que no se dibuja en esta pestaña (Mes/Año solo están en ventas;
+    # Mes del plan/Acción/Comparar con solo en el plan). Volver a asignarlo al inicio de cada corrida lo
+    # conserva, así al regresar de la otra pestaña el filtro sigue como estaba.
+    for name in FILTER_NAMES:
+        if fkey(name) in st.session_state:
+            st.session_state[fkey(name)]=st.session_state[fkey(name)]
+
     def picked(key, fmt=str, todos='Todas'):
-        sel=st.session_state.get(key) or []
+        sel=st.session_state.get(fkey(key)) or []
         if not sel: return todos
         if len(sel)<=2: return ', '.join(fmt(s) for s in sel)
         return f'{len(sel)} elegidas'
@@ -485,21 +529,22 @@ with st.sidebar:
     def multi_filter(title, options, key, fmt=str, todos='Todas'):
         # Chips de selección múltiple; lista vacía = sin filtro.
         with st.popover(f'{title}: {picked(key,fmt,todos)}',use_container_width=True):
-            return st.pills(title,options,selection_mode='multi',key=key,format_func=fmt,label_visibility='collapsed')
+            return st.pills(title,options,selection_mode='multi',key=fkey(key),format_func=fmt,label_visibility='collapsed')
 
     def single_filter(title, options, key, default, fmt=str):
         # Ventanita con chips de UNA opción. Si se desmarca, se usa el valor por defecto.
-        if st.session_state.get(key) not in options: st.session_state[key]=default
-        with st.popover(f'{title}: {fmt(st.session_state[key])}',use_container_width=True):
-            value=st.pills(title,options,selection_mode='single',key=key,format_func=fmt,label_visibility='collapsed')
+        k=fkey(key)
+        if st.session_state.get(k) not in options: st.session_state[k]=default
+        with st.popover(f'{title}: {fmt(st.session_state[k])}',use_container_width=True):
+            value=st.pills(title,options,selection_mode='single',key=k,format_func=fmt,label_visibility='collapsed')
         return default if value is None else value
 
     all_years=sorted(df.year.unique().tolist())
     year_options=[str(y) for y in all_years]+['Ambos']
-    st.session_state.setdefault('year',year_options[-2])
+    st.session_state.setdefault(fkey('year'),year_options[-2])
     if page==PAGE_SALES:
-        with st.popover(f'Año: {st.session_state["year"] or year_options[-2]}',use_container_width=True):
-            year_choice=st.segmented_control('Año',year_options,key='year',label_visibility='collapsed') or year_options[-2]
+        with st.popover(f'Año: {st.session_state[fkey("year")] or year_options[-2]}',use_container_width=True):
+            year_choice=st.segmented_control('Año',year_options,key=fkey('year'),label_visibility='collapsed') or year_options[-2]
     else:
         year_choice=year_options[-2]  # el plan es de un solo año; no hay filtro de año
     sel_years=all_years if year_choice=='Ambos' else [int(year_choice)]
@@ -509,8 +554,8 @@ with st.sidebar:
     sel_cats=multi_filter('Categoría',categories,'cat')
     visible_subcats=sorted(df[df.category_es.isin(sel_cats)].subcategory.unique().tolist() if sel_cats else df.subcategory.unique().tolist())
     # Si se quita una categoría, se limpian sus subcategorías para no dejar filtros escondidos.
-    if 'subcat' in st.session_state:
-        st.session_state['subcat']=[s for s in st.session_state['subcat'] if s in visible_subcats]
+    if fkey('subcat') in st.session_state:
+        st.session_state[fkey('subcat')]=[s for s in (st.session_state[fkey('subcat')] or []) if s in visible_subcats]
     sel_subcats=multi_filter(COL_SUBCAT,visible_subcats,'subcat')
     if page==PAGE_SALES:
         sel_months=multi_filter('Mes',list(range(1,13)),'month_des',fmt=lambda m:MONTH_NAMES[m],todos='Todos')
@@ -531,15 +576,13 @@ with st.sidebar:
         # Solo periodos completos: el primer mes del periodo también tiene que estar en la base.
         past_windows=[k for k in range(1,end_y-all_years[0]+1)
                       if (pd.Period(year=end_y-k,month=end_m,freq='M')-11).year>=all_years[0]]
-        st.session_state.setdefault('fc_years',[])
         comp_years=multi_filter('Comparar con',past_windows,'fc_years',fmt=window_label,todos='Ninguno')
     def reset_filters():
-        # Se asignan valores vacíos (no se borran) para que los chips también se vean sin seleccionar.
-        for k in ('region','cat','subcat','month_des','act','fc_years'):
-            st.session_state[k]=[]
-        st.session_state['year']=year_options[-2]
-        for k in ('plan_month',):
-            st.session_state.pop(k,None)
+        # Nueva generación de llaves = todos los filtros vuelven a su valor por defecto (ver fkey).
+        old=st.session_state.filter_gen
+        for k in FILTER_NAMES:
+            st.session_state.pop(f'{k}_{old}',None)
+        st.session_state.filter_gen=old+1
     st.button('Quitar filtros',use_container_width=True,on_click=reset_filters)
     st.divider()
     # Carga de archivos escondida en un botón chico al final para no estorbar a los filtros.
@@ -684,7 +727,7 @@ else:
                 line=dict(color=PURPLE,width=3,dash='dot'),marker=dict(color=PURPLE,size=11,symbol='diamond'),
                 # Etiquetas cortas en "k" como el eje (los 3 meses quedan juntos y "mil" se encimaba).
                 # La primera va abajo para no chocar con la línea punteada que viene del último mes real.
-                text=[f'{v/1000:,.0f}k' for v in fc.ventas_esperadas],textfont=dict(size=14),
+                text=[units_k(v) for v in fc.ventas_esperadas],textfont=dict(size=14),
                 textposition=['bottom center' if i==0 else 'top center' for i in range(len(fc))],
                 hovertemplate='%{customdata}: %{y:,.0f} uds (forecast)<extra></extra>'))
             # La línea roja marca dónde termina lo real: desde ahí es pronóstico.
@@ -697,9 +740,10 @@ else:
                          tickmode='array',tickvals=list(range(12)),ticktext=ticks,range=[-0.4,11.6])
         # Eje Y en miles con "k" (800k, 900k, 1000k): Plotly escribiría "1M" y Leo prefiere 1000k.
         y_lo,y_hi=min(shown_y)*0.93,max(shown_y)*1.07  # aire arriba para las etiquetas del forecast
-        y_ticks=list(range(-(-int(y_lo)//100_000)*100_000,int(y_hi)+1,100_000))  # múltiplos de 100k dentro del rango
+        if y_hi-y_lo<1: y_lo,y_hi=y_lo-1,y_hi+1  # todo igual (o en 0): se abre el rango para que haya ticks
+        y_ticks=nice_ticks(y_lo,y_hi)
         fig.update_yaxes(title=dict(text='<b>Unidades</b>',font=dict(size=18)),tickfont=dict(size=16),range=[y_lo,y_hi],
-                         tickmode='array',tickvals=y_ticks,ticktext=[f'{v//1000}k' for v in y_ticks])
+                         tickmode='array',tickvals=y_ticks,ticktext=[units_k(v) for v in y_ticks])
         st.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False})
 
     shown=p if not sel_actions else p[p.accion.isin(sel_actions)]
@@ -738,4 +782,7 @@ else:
             csv=shown.assign(traslado_html=shown.traslado)[[c for c,*_ in spec]].rename(columns={c:full for c,full,*_ in spec})
             st.download_button('Descargar plan CSV',data=csv.to_csv(index=False).encode('utf-8-sig'),
                                file_name=f'DanuStore_plan_{int(p.year.iloc[0])}_{plan_month:02d}.csv',mime='text/csv',use_container_width=True)
-        st.markdown(html_table(shown,spec),unsafe_allow_html=True)
+        if shown.empty:  # p. ej. Acción = Descuento en febrero: no hay ninguna fila, se dice en vez de dejar la tabla vacía
+            st.info(f'No hay productos con la acción «{" / ".join(sel_actions)}» en {mname} con estos filtros.')
+        else:
+            st.markdown(html_table(shown,spec),unsafe_allow_html=True)
