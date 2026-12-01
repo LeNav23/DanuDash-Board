@@ -369,11 +369,21 @@ def chart_region(d):
 
 def chart_months(d):
     if d.empty:return empty_fig()
-    m=d.groupby('mes_num',as_index=False)[['stock','units_sold']].sum()
+    # Se agrupa por fecha (año + mes), no solo por mes: con "Ambos" años, enero 2024 y enero 2025 se
+    # sumaban en un solo punto y el stock salía al doble. Ahora los meses van seguidos (ene 2024 … dic 2025).
+    m=d.groupby('date',as_index=False)[['stock','units_sold']].sum().sort_values('date')
+    many_years=m.date.dt.year.nunique()>1
+    labels=[f'{MONTH_NAMES[t.month]}<br>{t.year}' if many_years and (i==0 or t.month==1 or len(m)<=12) else MONTH_NAMES[t.month]
+            for i,t in enumerate(m.date)]
+    hover=[f'{MONTH_NAMES[t.month]} {t.year}' for t in m.date]
+    pos=list(range(len(m)))
     fig=go.Figure()
-    fig.add_trace(go.Scatter(x=m.mes_num,y=m.stock,mode='lines+markers',name='Stock',line=dict(color=BLUE,width=3),marker=dict(size=6)))
-    fig.add_trace(go.Scatter(x=m.mes_num,y=m.units_sold,mode='lines+markers',name='Unidades vendidas',line=dict(color=PURPLE,width=3),marker=dict(size=6)))
-    fig.update_xaxes(tickvals=list(range(1,13)),ticktext=list(MONTH_NAMES.values()),title=None)
+    for col,name,color in (('stock','Stock',BLUE),('units_sold','Unidades vendidas',PURPLE)):
+        fig.add_trace(go.Scatter(x=pos,y=m[col],mode='lines+markers',name=name,line=dict(color=color,width=3),marker=dict(size=6),
+            customdata=hover,hovertemplate='%{customdata}: %{y:,.0f} uds<extra>'+name+'</extra>'))
+    # Con más de 12 meses no caben todas las etiquetas: solo cada 3 meses (Ene/Abr/Jul/Oct); el mouse da el mes exacto.
+    show=[i for i,t in enumerate(m.date) if len(m)<=12 or t.month%3==1]
+    fig.update_xaxes(tickmode='array',tickvals=show,ticktext=[labels[i] for i in show],range=[-0.5,len(m)-0.5],title=None)
     fig.update_yaxes(title='Unidades',tickformat='~s')
     return style_fig(fig,height=330)
 
@@ -772,4 +782,7 @@ else:
             csv=shown.assign(traslado_html=shown.traslado)[[c for c,*_ in spec]].rename(columns={c:full for c,full,*_ in spec})
             st.download_button('Descargar plan CSV',data=csv.to_csv(index=False).encode('utf-8-sig'),
                                file_name=f'DanuStore_plan_{int(p.year.iloc[0])}_{plan_month:02d}.csv',mime='text/csv',use_container_width=True)
-        st.markdown(html_table(shown,spec),unsafe_allow_html=True)
+        if shown.empty:  # p. ej. Acción = Descuento en febrero: no hay ninguna fila, se dice en vez de dejar la tabla vacía
+            st.info(f'No hay productos con la acción «{" / ".join(sel_actions)}» en {mname} con estos filtros.')
+        else:
+            st.markdown(html_table(shown,spec),unsafe_allow_html=True)
