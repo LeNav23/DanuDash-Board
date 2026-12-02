@@ -43,15 +43,30 @@ if (!doc.getElementById('spot-script-v1')) {
     }
     // En las barras, 'grow' sube el foco para que entre la etiqueta de % que está arriba de la barra.
 
+    function kpis(...labels){
+      const cards = [...document.querySelectorAll('.kpi-row > *')];
+      const picked = labels.length ? cards.filter(c => labels.some(l => txt(c).toLowerCase().includes(l))) : cards;
+      return union(picked.map(c => c.getBoundingClientRect()));
+    }
+    const barsPick = pick => () => { const b = bars('Rotación por región'); return b.length ? union(pick(b)) : null; };
+    // En la pestaña del plan solo hay una tabla (la del plan); su título está en otra columna, por eso no se busca por tarjeta.
+    const planTable = () => document.querySelector('table thead');
+
+    // Un paso por frase del guion (versión 2). month = mes del plan que tiene que estar elegido.
     const STEPS = [
-      {page: SALES, el: () => card('Rotación por región')},
-      {page: SALES, rect: () => { const b = bars('Rotación por región'); return b.length ? union(b.slice(0,2)) : null; }, grow: 26},
-      {page: SALES, rect: () => { const b = bars('Rotación por región'); return b.length ? union(b.slice(-1)) : null; }, grow: 26},
-      {page: SALES, el: () => card('Comparación ventas contra stock')},
-      {page: PLAN,  el: () => card('Comparación ventas contra forecast')},
-      {page: PLAN,  el: () => row('Sneakers Product 97', 'Sureste'), scroll: true},
-      {page: PLAN,  el: () => row('Sneakers Product 97', 'CDMX'), scroll: true},
-      {page: PLAN,  el: () => document.querySelector('.kpi-row'), scroll: true},
+      {page: SALES, el: () => card('Rotación por región')},                    // CDMX 84% vs Sureste 44%
+      {page: SALES, rect: barsPick(b => b.slice(2, -1)), grow: 26},             // En verde…
+      {page: SALES, rect: barsPick(b => b.slice(0, 2)), grow: 26},              // En amarillo CDMX y Monterrey…
+      {page: SALES, rect: barsPick(b => b.slice(-1)), grow: 26},                // Y en rojo… Sureste
+      {page: SALES, el: () => card('Comparación ventas contra stock')},        // temporada
+      {page: SALES, el: () => card('Top 10 menor rotación'), scroll: true},     // 6,700 combinaciones
+      {page: PLAN, month: 'Ene', el: () => card('Comparación ventas contra forecast')},   // el modelo
+      {page: PLAN, month: 'Ene', el: planTable, scroll: true},                   // cuánto hay, cuánto debería haber…
+      {page: PLAN, month: 'Ene', el: () => row('Boots Product 113', 'Sureste'), scroll: true},
+      {page: PLAN, month: 'Ene', el: () => row('Boots Product 113', 'MTY'), scroll: true},
+      {page: PLAN, month: 'Ene', rect: () => kpis(), top: true},               // plan de acción (enero)
+      {page: PLAN, month: 'Feb', rect: () => kpis('trasladar'), top: true},    // febrero: 13 traslados
+      {page: PLAN, month: 'Mar', rect: () => kpis('trasladar', 'descuento'), top: true},  // marzo: sin sobrestock
     ];
 
     // ---------- capas: oscuro + borroso con un hueco ----------
@@ -69,7 +84,8 @@ if (!doc.getElementById('spot-script-v1')) {
       #spot-hint{position:fixed;right:16px;bottom:14px;z-index:999992;pointer-events:none;font:600 12px system-ui;
         color:#cfd8e8;background:rgba(10,16,28,.8);border:1px solid rgba(255,255,255,.15);border-radius:999px;
         padding:6px 12px;opacity:0;transition:opacity .4s ease}
-      #spot-hint.show{opacity:1}\`;
+      #spot-hint.show{opacity:1}
+      .spot-auto [data-testid="stPopoverBody"]{opacity:0 !important}\`;
     document.head.appendChild(css);
     document.body.append(blur, hole, hint);
 
@@ -91,6 +107,29 @@ if (!doc.getElementById('spot-script-v1')) {
       const lab = [...document.querySelectorAll('[data-testid="stRadio"] label')].find(l => txt(l) === page);
       if (lab) { lab.click(); setTimeout(() => document.activeElement && document.activeElement.blur(), 50); }
     }
+    // Cambia "Mes del plan" con clics en el filtro (sin que se vea la ventanita: clase spot-auto).
+    let monthBusy = false;
+    function popBtn(prefix){
+      return [...document.querySelectorAll('[data-testid="stPopover"] button')].find(b => txt(b).startsWith(prefix));
+    }
+    function setMonth(m, tries = 30){
+      const btn = popBtn('Mes del plan');
+      if (!btn) { if (tries > 0) setTimeout(() => setMonth(m, tries - 1), 200); return; }
+      if (txt(btn).includes(': ' + m)) { monthBusy = false; return; }
+      monthBusy = true; document.documentElement.classList.add('spot-auto');
+      if (btn.getAttribute('aria-expanded') !== 'true') btn.click();
+      const pick = (n) => {
+        const chip = [...document.querySelectorAll('[data-testid="stPopoverBody"] button')].find(c => txt(c) === m);
+        if (chip) {
+          chip.click();
+          setTimeout(() => { const b = popBtn('Mes del plan'); if (b && b.getAttribute('aria-expanded') === 'true') b.click();
+            if (document.activeElement) document.activeElement.blur();
+            document.documentElement.classList.remove('spot-auto'); monthBusy = false; }, 600);
+        } else if (n > 0) setTimeout(() => pick(n - 1), 100);
+        else { document.documentElement.classList.remove('spot-auto'); monthBusy = false; }
+      };
+      pick(30);
+    }
     function showHint(){
       hint.textContent = step < 0 ? 'Modo presentación · → empezar' : \`Paso \${step+1} de \${STEPS.length} · → siguiente · ← atrás · Esc salir\`;
       hint.classList.add('show'); clearTimeout(hintTimer); hintTimer = setTimeout(() => hint.classList.remove('show'), 2200);
@@ -100,9 +139,11 @@ if (!doc.getElementById('spot-script-v1')) {
       const s = STEPS[step];
       document.documentElement.classList.toggle('spot-on', step >= 0);
       if (s) { goPage(s.page);
+        if (s.month) setTimeout(() => setMonth(s.month), s.page === currentPage() ? 0 : 900);
+        if (s.top) (document.querySelector('[data-testid="stMain"]') || window).scrollTo({top: 0, behavior: 'smooth'});
         if (s.scroll) { const tryScroll = (n) => { const e = s.el && s.el(); if (e) e.scrollIntoView({behavior:'smooth', block:'center'});
             else if (n > 0) setTimeout(() => tryScroll(n-1), 250); }; tryScroll(20); }
-        else { const e = s.el ? s.el() : null; if (e) e.scrollIntoView({behavior:'smooth', block:'nearest'}); }
+        else if (!s.top) { const e = s.el ? s.el() : null; if (e) e.scrollIntoView({behavior:'smooth', block:'nearest'}); }
       }
       showHint();
     }
