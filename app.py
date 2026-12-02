@@ -20,6 +20,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
+from modo_presentacion import SPOTLIGHT_JS
 
 import importlib
 import data_utils
@@ -593,6 +594,8 @@ with st.sidebar:
                          on_change=remember_upload,args=('plan_new','plan_upload'))
     st.caption(f'Fuente: {source_name}'+(f' · {plan_name}' if page!=PAGE_SALES and plan_name else ''))
     components.html(SIDE_POPOVER_JS,height=0)
+    if st.query_params.get('presentar')=='1':  # modo presentación: foco que se mueve con las flechas
+        components.html(SPOTLIGHT_JS,height=0)
 
 regions=sel_regions or None
 cats=sel_cats or None
