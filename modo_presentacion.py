@@ -62,6 +62,9 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     const v = txt(b).slice(title.length + 1).replace(/expand_(more|less)\s*$/, '').trim();
     return /^Tod[ao]s$/.test(v) ? [] : v.split(',').map(x => x.trim()).filter(Boolean);
   }
+  // ¿el filtro tiene exactamente estas opciones? ([] = sin filtro)
+  const is = (title, want) => { const p = picked(title); return !!p && p.length === want.length && want.every(x => p.includes(x)); };
+  const planClean = () => is('Región', []) && is('Categoría', []) && is('Subcategoría', []);
   const popBody = () => document.querySelector('[data-testid="stPopoverBody"]');
   const chip = name => popBody() ? [...popBody().querySelectorAll('button')].find(c => txt(c) === name) : null;
   async function waitFor(fn, ms = 5000){
@@ -197,14 +200,21 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     {page: SALES, f: {}, rect: barsPick(b => b.slice(2, -1)), grow: 26},
     {page: SALES, f: {}, rect: barsPick(b => b.slice(0, 2)), grow: 26},
     {page: SALES, f: {}, rect: barsPick(b => b.slice(-1)), grow: 26},
-    {page: SALES, f: {reg: ['Sureste']}, rect: () => kpis('valor del inventario'), top: true,
-     pop: {k: 'Sureste · sin vender', big: '$6.8 M', sub: 'de cada 100 piezas se venden 44', t: 'bad'}},
-    {page: SALES, f: {reg: ['CDMX']}, rect: () => kpis('valor del inventario'), top: true,
-     pop: {k: 'CDMX · sin vender', big: '$2.7 M', sub: 'vende casi todo', t: 'good'}},
-    {page: SALES, f: {cat: ['Calzado']}, rect: () => kpis('valor del inventario'), top: true,
-     pop: {k: 'Calzado · sin vender', big: '$11.3 M', sub: 'parados en diciembre', t: 'bad'}},
-    {page: SALES, f: {cat: ['Calzado'], sub: ['Boots']}, rect: () => kpis('rotación', 'valor del inventario'), top: true,
-     pop: {k: 'Botas', big: '$4.1 M', sub: 'sin vender · rotación de solo 60.8%', t: 'bad'}},
+    // EN VIVO: Leo mueve los filtros con el mouse; el pop-out sale solo cuando el filtro es el del guion
+    {live: true, page: SALES, f: {}, top: true, rules: [
+      {when: () => is('Región', ['Sureste']) && is('Categoría', []) && is('Subcategoría', []),
+       rect: () => kpis('valor del inventario'),
+       pop: {k: 'Sureste · sin vender', big: '$6.8 M', sub: 'de cada 100 piezas se venden 44', t: 'bad'}},
+      {when: () => is('Región', ['CDMX']) && is('Categoría', []) && is('Subcategoría', []),
+       rect: () => kpis('valor del inventario'),
+       pop: {k: 'CDMX · sin vender', big: '$2.7 M', sub: 'vende casi todo', t: 'good'}},
+      {when: () => is('Región', []) && is('Categoría', ['Calzado']) && is('Subcategoría', []),
+       rect: () => kpis('valor del inventario'),
+       pop: {k: 'Calzado · sin vender', big: '$11.3 M', sub: 'parados en diciembre', t: 'bad'}},
+      {when: () => is('Región', []) && is('Subcategoría', ['Boots']),
+       rect: () => kpis('rotación', 'valor del inventario'),
+       pop: {k: 'Botas', big: '$4.1 M', sub: 'sin vender · rotación de solo 60.8%', t: 'bad'}},
+    ]},
     {page: SALES, f: {}, el: () => card('Comparación ventas contra stock'),
      pop: {k: 'Noviembre vs octubre', big: '+16%', sub: 'ventas · el stock casi no cambia', t: 'warn'}},
     // Puente al modelo
@@ -228,12 +238,15 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
      pop: {k: 'Boots Product 113 · MTY', big: 'Recibe 1,071', sub: 'las botas del cumpleaños sí están', t: 'good'}},
     // Plan de acción
     {slide: S.s30, page: PLAN, month: 'Ene', parts: 3},
-    {page: PLAN, month: 'Ene', rect: () => kpis('trasladar', 'descuento'), top: true,
-     pop: {k: 'Enero', big: '123 + 28', sub: 'traslados + descuentos', t: 'blue'}},
-    {page: PLAN, month: 'Feb', rect: () => kpis('trasladar', 'descuento'), top: true,
-     pop: {k: 'Febrero', big: '13', sub: 'traslados', t: 'blue'}},
-    {page: PLAN, month: 'Mar', rect: () => kpis('trasladar', 'descuento'), top: true,
-     pop: {k: 'Marzo', big: '0 · 0', sub: 'nada que trasladar ni rematar', t: 'good'}},
+    // EN VIVO: Leo cambia el mes del plan; el pop-out sale según el mes elegido
+    {live: true, page: PLAN, month: 'Ene', top: true, rules: [
+      {when: () => planClean() && is('Mes del plan', ['Ene']), rect: () => kpis('trasladar', 'descuento'),
+       pop: {k: 'Enero', big: '123 + 28', sub: 'traslados + descuentos', t: 'blue'}},
+      {when: () => planClean() && is('Mes del plan', ['Feb']), rect: () => kpis('trasladar', 'descuento'),
+       pop: {k: 'Febrero', big: '13', sub: 'traslados', t: 'blue'}},
+      {when: () => planClean() && is('Mes del plan', ['Mar']), rect: () => kpis('trasladar', 'descuento'),
+       pop: {k: 'Marzo', big: '0 · 0', sub: 'nada que trasladar ni rematar', t: 'good'}},
+    ]},
     // Final
     {slide: S.s34, page: PLAN, parts: 4},
     {slide: S.s35, page: PLAN},
@@ -263,6 +276,18 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
       padding:6px 12px;opacity:0;transition:opacity .4s ease}
     #spot-hint.show{opacity:1}
     .spot-auto [data-testid="stPopoverBody"]{opacity:0 !important}
+    /* EN VIVO: sin oscuro ni foco, el tablero se usa con el mouse */
+    .spot-on.spot-live #spot-blur, .spot-on.spot-live #spot-hole{opacity:0}
+    /* en vivo, cuando el filtro coincide: solo un contorno azul en la tarjeta (sin oscurecer) */
+    .spot-on.spot-live.spot-live-hit #spot-hole{opacity:1;box-shadow:0 0 0 3px rgba(111,156,242,.95), 0 0 24px 6px rgba(111,156,242,.35)}
+    #spot-live{position:fixed;left:50%;top:12px;transform:translate(-50%,-8px);z-index:999999;pointer-events:none;
+      font:700 13px Inter,'Segoe UI',system-ui,sans-serif;letter-spacing:.06em;color:#fff;background:rgba(10,16,28,.9);
+      border:1px solid rgba(224,122,95,.6);border-radius:999px;padding:7px 16px;opacity:0;transition:opacity .4s ease,transform .4s ease;
+      display:flex;align-items:center;gap:9px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+    #spot-live i{width:9px;height:9px;border-radius:50%;background:#E5484D;animation:spLive 1.4s ease-in-out infinite}
+    #spot-live span{font-weight:500;color:#AEB8CB;letter-spacing:0}
+    .spot-live #spot-live{opacity:1;transform:translate(-50%,0)}
+    @keyframes spLive{0%,100%{opacity:1}50%{opacity:.25}}
 
     /* pop-out: tarjeta oscura con el número grande, entra deslizándose */
     #spot-pop{position:fixed;z-index:999993;pointer-events:none;width:290px;opacity:0;transform:translateX(var(--dx,24px));
@@ -335,15 +360,19 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     .sp-mail-empty{padding:34px 22px;font-size:24px;font-weight:700;color:#2F855A;text-align:center}
   `;
   document.head.appendChild(css);
-  document.body.append(blur, hole, pop, slide, hint);
+  const live = document.createElement('div'); live.id = 'spot-live';
+  live.innerHTML = '<i></i>EN VIVO <span>· → para seguir</span>';
+  document.body.append(blur, hole, pop, slide, hint, live);
 
   // ---------- estado ----------
   let step = -1, part = 1, cur = null, el = null, lastFind = 0, hintTimer = null, token = 0, focusFn = null, popOn = false;
+  let liveRule = null, liveReady = false;  // paso EN VIVO: regla de pop-out que se cumple ahora
   const html = document.documentElement;
 
   function targetRect(){
     if (focusFn) return focusFn();
     const s = STEPS[step]; if (!s || s.slide) return null;
+    if (s.live) return liveRule ? liveRule.rect() : null;
     const now = performance.now();
     if (s.rect) { if (now - lastFind > 120 || !s._r) { lastFind = now; s._r = s.rect(); } const r = s._r; if (!r) return null;
       const g = s.grow || 0; return {left: r.left, top: r.top - g, width: r.width, height: r.height + g}; }
@@ -377,7 +406,9 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     const W = innerWidth, H = innerHeight, pw = pop.offsetWidth, ph = pop.offsetHeight, gap = 22;
     const r = {l: cur.x, t: cur.y, r: cur.x + cur.w, b: cur.y + cur.h};
     let x, y, dx = '24px';
-    if (W - r.r >= pw + gap + 12) { x = r.r + gap; y = r.t + cur.h / 2 - ph / 2; }
+    const s = STEPS[step];
+    if (s && s.live && H - r.b >= ph + gap + 12) { x = r.r - pw; y = r.b + gap; dx = '0px'; }  // en vivo: abajo, sin tapar otras tarjetas
+    else if (W - r.r >= pw + gap + 12) { x = r.r + gap; y = r.t + cur.h / 2 - ph / 2; }
     else if (r.l >= pw + gap + 12) { x = r.l - gap - pw; y = r.t + cur.h / 2 - ph / 2; dx = '-24px'; }
     else if (H - r.b >= ph + gap + 12) { x = r.l + cur.w / 2 - pw / 2; y = r.b + gap; dx = '0px'; }
     else { x = r.l + cur.w / 2 - pw / 2; y = r.t - gap - ph; dx = '0px'; }
@@ -397,6 +428,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     const s = STEPS[step];
     html.classList.toggle('spot-on', step >= 0);
     setPop(null); showHint();
+    liveReady = false; liveRule = null; html.classList.remove('spot-live', 'spot-live-hit');
     if (!s) { showSlide(null); slide._html = null; return; }
     if (s.slide) { part = dir < 0 ? (s.parts || 1) : 1; showSlide(s); }
     const wasSlide = html.classList.contains('spot-slide-on');
@@ -414,7 +446,17 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     else if (s.el) { const e = await waitFor(() => s.el(), 4000); if (e) e.scrollIntoView({behavior: 'smooth', block: s.scroll ? 'center' : 'nearest'}); }
     if (tok !== token) return;
     if (s.pop) setTimeout(() => { if (tok === token) setPop(s.pop); }, 550);
+    if (s.live) { html.classList.add('spot-live'); liveReady = true; }
   }
+  // EN VIVO: cada 250 ms se revisa qué filtros puso Leo; si coinciden con una regla, sale su pop-out
+  setInterval(() => {
+    const s = STEPS[step];
+    if (!s || !s.live || !liveReady) return;
+    const rule = s.rules.find(r => { try { return r.when(); } catch (e) { return false; } }) || null;
+    if (rule === liveRule) return;
+    liveRule = rule; cur = null; html.classList.toggle('spot-live-hit', !!rule);
+    setPop(rule ? rule.pop : null);
+  }, 250);
   function next(){
     const s = STEPS[step];
     if (s && s.slide && part < (s.parts || 1)) { part++; slide.dataset.part = part; return; }
