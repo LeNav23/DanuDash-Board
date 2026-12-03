@@ -50,6 +50,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
   }
   const barsPick = pick => () => { const b = bars('Rotación por región'); return b.length ? union(pick(b)) : null; };
   const planTable = () => document.querySelector('table thead');
+  const planTitle = () => [...document.querySelectorAll('h3')].find(e => txt(e).startsWith('Plan de acciones')) || null;
   const rectOf = el => el ? el.getBoundingClientRect() : null;
 
   // ---------- filtros ----------
@@ -187,65 +188,34 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     {slide: S.s5, page: SALES},
     {slide: S.s6, page: SALES, parts: 2},
     {slide: S.s7, page: SALES},
-    // Tablero descriptivo
-    {page: SALES, f: {}, rect: () => kpis(), top: true},
-    {page: SALES, f: {}, rect: () => kpis('ventas vs año'), top: true,
-     pop: {k: 'Ventas 2025', big: '+6.3%', sub: 'contra 2024', t: 'good'}},
-    {page: SALES, f: {}, rect: () => kpis('rotación'), top: true,
-     pop: {k: 'Rotación', big: '69.7%', sub: 'sin cambio contra 2024', t: 'warn'}},
-    {page: SALES, f: {}, rect: () => kpis('valor del inventario'), top: true,
-     pop: {k: 'Sin vender · diciembre', big: '$30.3 M', sub: '+5.7% contra el año anterior', foot: '✉ “Tenemos que hablar” · ahora, a toda la empresa', t: 'bad'}},
-    {page: SALES, f: {}, el: () => card('Rotación por región'),
-     pop: {k: 'Rotación por región', big: '83.8% <small>vs</small> 43.9%', sub: 'CDMX contra Sureste', t: 'blue'}},
-    {page: SALES, f: {}, rect: barsPick(b => b.slice(2, -1)), grow: 26},
-    {page: SALES, f: {}, rect: barsPick(b => b.slice(0, 2)), grow: 26},
-    {page: SALES, f: {}, rect: barsPick(b => b.slice(-1)), grow: 26},
-    // EN VIVO: Leo mueve los filtros con el mouse; el pop-out sale solo cuando el filtro es el del guion
+    // Tablero descriptivo: TODO en vivo. Leo señala con el mouse y mueve filtros; cuando el filtro es el
+    // del guion, la tarjeta se resalta con un contorno azul (sin pop-out).
     {live: true, page: SALES, f: {}, top: true, rules: [
-      {when: () => is('Región', ['Sureste']) && is('Categoría', []) && is('Subcategoría', []),
-       rect: () => kpis('valor del inventario'),
-       pop: {k: 'Sureste · sin vender', big: '$6.8 M', sub: 'de cada 100 piezas se venden 44', t: 'bad'}},
-      {when: () => is('Región', ['CDMX']) && is('Categoría', []) && is('Subcategoría', []),
-       rect: () => kpis('valor del inventario'),
-       pop: {k: 'CDMX · sin vender', big: '$2.7 M', sub: 'vende casi todo', t: 'good'}},
-      {when: () => is('Región', []) && is('Categoría', ['Calzado']) && is('Subcategoría', []),
-       rect: () => kpis('valor del inventario'),
-       pop: {k: 'Calzado · sin vender', big: '$11.3 M', sub: 'parados en diciembre', t: 'bad'}},
-      {when: () => is('Región', []) && is('Subcategoría', ['Boots']),
-       rect: () => kpis('rotación', 'valor del inventario'),
-       pop: {k: 'Botas', big: '$4.1 M', sub: 'sin vender · rotación de solo 60.8%', t: 'bad'}},
+      {when: () => is('Región', ['Sureste']) && is('Categoría', []) && is('Subcategoría', []), rect: () => kpis('valor del inventario')},
+      {when: () => is('Región', ['CDMX']) && is('Categoría', []) && is('Subcategoría', []), rect: () => kpis('valor del inventario')},
+      {when: () => is('Región', []) && is('Categoría', ['Calzado']) && is('Subcategoría', []), rect: () => kpis('valor del inventario')},
+      {when: () => is('Región', []) && is('Subcategoría', ['Boots']), rect: () => kpis('rotación', 'valor del inventario')},
     ]},
-    {page: SALES, f: {}, el: () => card('Comparación ventas contra stock'),
-     pop: {k: 'Noviembre vs octubre', big: '+16%', sub: 'ventas · el stock casi no cambia', t: 'warn'}},
     // Puente al modelo
     {slide: S.s21, page: PLAN, month: 'Ene', parts: 3},
-    // Tablero predictivo (enero)
-    {page: PLAN, month: 'Ene', rect: () => kpis(), top: true,
-     pop: {k: 'Tablero predictivo', big: '3 meses', sub: 'enero, febrero y marzo · ahora los números son del futuro', t: 'blue'}},
-    {page: PLAN, month: 'Ene', rect: () => kpis('forecast'), top: true,
-     pop: {k: 'Forecast · enero', big: '+6.1%', sub: 'contra enero 2025', t: 'warn'}},
-    {page: PLAN, month: 'Ene', rect: () => kpis('trasladar'), top: true,
-     pop: {k: 'Trasladar', big: '123 casos', sub: '31.9 mil piezas · $4.2 M parados', t: 'blue'}},
-    {page: PLAN, month: 'Ene', rect: () => kpis('descuento'), top: true,
-     pop: {k: 'Descuento', big: '28 casos', sub: '$1.2 M parados', t: 'warn'}},
-    {page: PLAN, month: 'Ene', rect: () => kpis('pedido'), top: true,
-     pop: {k: 'Pedido sugerido', big: '816 mil', sub: 'piezas a China · 31.9 mil menos', t: 'good'}},
-    {page: PLAN, month: 'Ene', el: planTable, scroll: true,
+    // Tablero predictivo: en vivo, libre (tarjetas y gráfica de forecast con el mouse)
+    {live: true, page: PLAN, f: {}, month: 'Ene', top: true, rules: []},
+    // La tabla: se resalta el título y los encabezados para que se sepa que es el plan de acción
+    {page: PLAN, month: 'Ene', rect: () => union([rectOf(planTitle()), rectOf(planTable())]), scrollEl: planTitle,
      pop: {k: 'Producto por producto', big: '¿Qué hacer?', sub: 'cuánto hay, cuánto debería haber y la acción para cada uno', t: 'blue'}},
     {page: PLAN, month: 'Ene', el: () => row('Boots Product 113', 'Sureste'), scroll: true,
      pop: {k: 'Boots Product 113 · Sureste', big: '943 pares', sub: 'hay 1,537 · necesita 594 · se van a MTY', t: 'bad'}},
     {page: PLAN, month: 'Ene', el: () => row('Boots Product 113', 'MTY'), scroll: true,
      pop: {k: 'Boots Product 113 · MTY', big: 'Recibe 1,071', sub: 'las botas del cumpleaños sí están', t: 'good'}},
+    // Después de Boots 113: se ve todo el tablero, sin resaltar nada
+    {live: true, page: PLAN, month: 'Ene', top: true, rules: []},
     // Plan de acción
     {slide: S.s30, page: PLAN, month: 'Ene', parts: 3},
-    // EN VIVO: Leo cambia el mes del plan; el pop-out sale según el mes elegido
+    // En vivo: Leo cambia el mes del plan; se resaltan Trasladar y Descuento
     {live: true, page: PLAN, month: 'Ene', top: true, rules: [
-      {when: () => planClean() && is('Mes del plan', ['Ene']), rect: () => kpis('trasladar', 'descuento'),
-       pop: {k: 'Enero', big: '123 + 28', sub: 'traslados + descuentos', t: 'blue'}},
-      {when: () => planClean() && is('Mes del plan', ['Feb']), rect: () => kpis('trasladar', 'descuento'),
-       pop: {k: 'Febrero', big: '13', sub: 'traslados', t: 'blue'}},
-      {when: () => planClean() && is('Mes del plan', ['Mar']), rect: () => kpis('trasladar', 'descuento'),
-       pop: {k: 'Marzo', big: '0 · 0', sub: 'nada que trasladar ni rematar', t: 'good'}},
+      {when: () => planClean() && is('Mes del plan', ['Ene']), rect: () => kpis('trasladar', 'descuento')},
+      {when: () => planClean() && is('Mes del plan', ['Feb']), rect: () => kpis('trasladar', 'descuento')},
+      {when: () => planClean() && is('Mes del plan', ['Mar']), rect: () => kpis('trasladar', 'descuento')},
     ]},
     // Final
     {slide: S.s34, page: PLAN, parts: 4},
@@ -267,9 +237,10 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     #spot-blur{position:fixed;inset:0;z-index:999990;pointer-events:none;backdrop-filter:blur(3px);
       -webkit-backdrop-filter:blur(3px);opacity:0;transition:opacity .45s ease}
     #spot-hole{position:fixed;z-index:999991;pointer-events:none;border-radius:${R}px;opacity:0;
-      box-shadow:0 0 0 300vmax rgba(4,8,18,.76), 0 0 0 2px rgba(255,255,255,.85), 0 0 28px 6px rgba(111,156,242,.45);
+      box-shadow:0 0 0 3px rgba(111,156,242,.95), 0 0 26px 8px rgba(111,156,242,.40);
       transition:opacity .45s ease}
-    .spot-on #spot-blur, .spot-on #spot-hole{opacity:1}
+    .spot-on #spot-hole{opacity:1}
+    #spot-blur{display:none}  /* ya no se oscurece ni se difumina el tablero: solo se resalta */
     .spot-on.spot-slide-on #spot-hole{opacity:0}
     #spot-hint{position:fixed;right:16px;bottom:14px;z-index:999999;pointer-events:none;font:600 12px system-ui;
       color:#cfd8e8;background:rgba(10,16,28,.8);border:1px solid rgba(255,255,255,.15);border-radius:999px;
@@ -443,6 +414,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     focusFn = null; lastFind = 0; el = null;
     const main = document.querySelector('[data-testid="stMain"]') || window;
     if (s.top) main.scrollTo({top: 0, behavior: 'smooth'});
+    else if (s.scrollEl) { const e = await waitFor(() => s.scrollEl(), 4000); if (e) e.scrollIntoView({behavior: 'smooth', block: 'start'}); }
     else if (s.el) { const e = await waitFor(() => s.el(), 4000); if (e) e.scrollIntoView({behavior: 'smooth', block: s.scroll ? 'center' : 'nearest'}); }
     if (tok !== token) return;
     if (s.pop) setTimeout(() => { if (tok === token) setPop(s.pop); }, 550);
@@ -455,7 +427,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     const rule = s.rules.find(r => { try { return r.when(); } catch (e) { return false; } }) || null;
     if (rule === liveRule) return;
     liveRule = rule; cur = null; html.classList.toggle('spot-live-hit', !!rule);
-    setPop(rule ? rule.pop : null);
+    setPop(rule && rule.pop ? rule.pop : null);
   }, 250);
   function next(){
     const s = STEPS[step];
