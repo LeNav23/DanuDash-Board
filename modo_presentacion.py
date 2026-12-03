@@ -61,7 +61,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     const b = popBtn(title); if (!b) return null;
     // el botón trae al final el nombre del ícono de la flechita ("expand_more"); se quita
     const v = txt(b).slice(title.length + 1).replace(/expand_(more|less)\s*$/, '').trim();
-    return /^Tod[ao]s$/.test(v) ? [] : v.split(',').map(x => x.trim()).filter(Boolean);
+    return /^(Tod[ao]s|Ninguno)$/.test(v) ? [] : v.split(',').map(x => x.trim()).filter(Boolean);
   }
   // ¿el filtro tiene exactamente estas opciones? ([] = sin filtro)
   const is = (title, want) => { const p = picked(title); return !!p && p.length === want.length && want.every(x => p.includes(x)); };
@@ -115,6 +115,17 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     if (tok !== token) return;
     btn.click();
     await waitFor(() => titles.every(t => { const p = picked(t); return !p || !p.length; }), 4000);
+    if (visible) await sleep(400);
+  }
+  // plan: si quedó algún filtro movido en vivo (región, categoría, comparar...), se limpia con "Quitar filtros"
+  async function resetPlan(visible, tok){
+    const extra = () => !planClean() || !is('Acción', []) || !is('Comparar con', []);
+    if (!extra()) return;
+    const btn = [...document.querySelectorAll('button')].find(b => txt(b) === 'Quitar filtros'); if (!btn) return;
+    if (visible) { focusFn = () => rectOf(btn); await sleep(800); }
+    if (tok !== token) return;
+    btn.click();
+    await waitFor(() => !extra(), 4000);
     if (visible) await sleep(400);
   }
   // f = estado de filtros del paso (solo la pestaña de ventas): {reg:[...], cat:[...], sub:[...]}
@@ -188,8 +199,16 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     {slide: S.s5, page: SALES},
     {slide: S.s6, page: SALES, parts: 2},
     {slide: S.s7, page: SALES},
-    // Tablero descriptivo: TODO en vivo. Leo señala con el mouse y mueve filtros; cuando el filtro es el
-    // del guion, la tarjeta se resalta con un contorno azul (sin pop-out).
+    // Tablero descriptivo: se resalta cada KPI que se menciona (sin pop-outs)
+    {page: SALES, f: {}, rect: () => kpis('ventas vs año'), top: true},
+    {page: SALES, f: {}, rect: () => kpis('rotación'), top: true},
+    {page: SALES, f: {}, rect: () => kpis('valor del inventario'), top: true},
+    // Rotación por región, rápido: la gráfica, luego verde, amarillo y rojo
+    {page: SALES, f: {}, el: () => card('Rotación por región')},
+    {page: SALES, f: {}, rect: barsPick(b => b.slice(2, -1)), grow: 26},
+    {page: SALES, f: {}, rect: barsPick(b => b.slice(0, 2)), grow: 26},
+    {page: SALES, f: {}, rect: barsPick(b => b.slice(-1)), grow: 26},
+    // En vivo: Leo mueve filtros (Sureste, CDMX, Calzado, Boots) y baja a las listas; contorno azul si coincide
     {live: true, page: SALES, f: {}, top: true, rules: [
       {when: () => is('Región', ['Sureste']) && is('Categoría', []) && is('Subcategoría', []), rect: () => kpis('valor del inventario')},
       {when: () => is('Región', ['CDMX']) && is('Categoría', []) && is('Subcategoría', []), rect: () => kpis('valor del inventario')},
@@ -198,28 +217,33 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     ]},
     // Puente al modelo
     {slide: S.s21, page: PLAN, month: 'Ene', parts: 3},
-    // Tablero predictivo: en vivo, libre (tarjetas y gráfica de forecast con el mouse)
-    {live: true, page: PLAN, f: {}, month: 'Ene', top: true, rules: []},
-    // La tabla: se resalta el título y los encabezados para que se sepa que es el plan de acción
-    {page: PLAN, month: 'Ene', rect: () => union([rectOf(planTitle()), rectOf(planTable())]), scrollEl: planTitle,
+    // Tablero predictivo: el forecast, luego en vivo para la gráfica (y "Comparar con"), luego cada KPI
+    {page: PLAN, f: {}, month: 'Ene', rect: () => kpis('forecast'), top: true},
+    {live: true, page: PLAN, month: 'Ene', rules: []},
+    {page: PLAN, f: {}, month: 'Ene', rect: () => kpis('trasladar'), top: true},
+    {page: PLAN, f: {}, month: 'Ene', rect: () => kpis('descuento'), top: true},
+    {page: PLAN, f: {}, month: 'Ene', rect: () => kpis('pedido'), top: true},
+    // La tabla: título + encabezados
+    {page: PLAN, f: {}, month: 'Ene', rect: () => union([rectOf(planTitle()), rectOf(planTable())]), scrollEl: planTitle,
      pop: {k: 'Producto por producto', big: '¿Qué hacer?', sub: 'cuánto hay, cuánto debería haber y la acción para cada uno', t: 'blue'}},
     {page: PLAN, month: 'Ene', el: () => row('Boots Product 113', 'Sureste'), scroll: true,
      pop: {k: 'Boots Product 113 · Sureste', big: '943 pares', sub: 'hay 1,537 · necesita 594 · se van a MTY', t: 'bad'}},
     {page: PLAN, month: 'Ene', el: () => row('Boots Product 113', 'MTY'), scroll: true,
      pop: {k: 'Boots Product 113 · MTY', big: 'Recibe 1,071', sub: 'las botas del cumpleaños sí están', t: 'good'}},
-    // Después de Boots 113: se ve todo el tablero, sin resaltar nada
+    // Después de Boots 113: todo el tablero, sin resaltar
     {live: true, page: PLAN, month: 'Ene', top: true, rules: []},
     // Plan de acción
     {slide: S.s30, page: PLAN, month: 'Ene', parts: 3},
     // En vivo: Leo cambia el mes del plan; se resaltan Trasladar y Descuento
-    {live: true, page: PLAN, month: 'Ene', top: true, rules: [
+    {live: true, page: PLAN, f: {}, month: 'Ene', top: true, rules: [
       {when: () => planClean() && is('Mes del plan', ['Ene']), rect: () => kpis('trasladar', 'descuento')},
       {when: () => planClean() && is('Mes del plan', ['Feb']), rect: () => kpis('trasladar', 'descuento')},
       {when: () => planClean() && is('Mes del plan', ['Mar']), rect: () => kpis('trasladar', 'descuento')},
     ]},
-    // Final
+    // Final: dinero → gerente (correo vacío) → "repartirlo bien" en vivo → Gracias
     {slide: S.s34, page: PLAN, parts: 4},
     {slide: S.s35, page: PLAN},
+    {live: true, page: PLAN, top: true, rules: []},
     {slide: S.s36, page: PLAN},
   ];
 
@@ -408,6 +432,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
     if (!s.slide) showSlide(null);
     if (wasSlide && !s.slide) cur = {x: 0, y: 0, w: innerWidth, h: innerHeight};  // entra como zoom desde la slide
     if (s.page === SALES && s.f) await applyFilters(s.f, visible, tok);
+    if (s.page === PLAN && s.f) await resetPlan(visible, tok);
     if (tok !== token) return;
     if (s.month) await setMonth(s.month, visible, tok);
     if (tok !== token) return;
