@@ -182,9 +182,8 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
             <div class="sp-bar"><i>Enero</i><div class="sp-track"><div class="sp-fill" style="--w:100%"></div></div><b>$5.4 M</b></div>
             <div class="sp-bar p2"><i>Febrero</i><div class="sp-track"><div class="sp-fill" style="--w:8%"></div></div><b>$430 mil</b></div>
             <div class="sp-bar p3"><i>Marzo</i><div class="sp-track"><div class="sp-fill zero" style="--w:0%"></div></div><b>$0</b></div>
-          </div>
-          <div class="sp-h sm p4">En 3 meses, de $5.4 millones a cero.</div>`,
-    s35: `${MAIL('', '', false)}<div class="sp-sub">Ya no hay ningún “Tenemos que hablar”.</div>`,
+          </div>`,
+    s35: `<div class="sp-h">En 3 meses, de $5.4 millones a cero.</div>`,
     s36: `<div class="sp-h">Gracias.</div><div class="sp-sub">Pandalytics · Equipo 2</div>`,
   };
 
@@ -240,10 +239,10 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
       {when: () => planClean() && is('Mes del plan', ['Feb']), rect: () => kpis('trasladar', 'descuento')},
       {when: () => planClean() && is('Mes del plan', ['Mar']), rect: () => kpis('trasladar', 'descuento')},
     ]},
-    // Final: dinero → gerente (correo vacío) → "repartirlo bien" en vivo → Gracias
-    {slide: S.s34, page: PLAN, parts: 4},
-    {slide: S.s35, page: PLAN},
+    // Final: barras del dinero → "repartirlo bien" (tablero sin resaltar) → "de $5.4 millones a cero" → Gracias
+    {slide: S.s34, page: PLAN, parts: 3},
     {live: true, page: PLAN, top: true, rules: []},
+    {slide: S.s35, page: PLAN},
     {slide: S.s36, page: PLAN},
   ];
 
@@ -281,7 +280,7 @@ SPOTLIGHT_JS = r'''<script type="text/plain" id="spot-src">
       display:flex;align-items:center;gap:9px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
     #spot-live i{width:9px;height:9px;border-radius:50%;background:#E5484D;animation:spLive 1.4s ease-in-out infinite}
     #spot-live span{font-weight:500;color:#AEB8CB;letter-spacing:0}
-    .spot-live #spot-live{opacity:1;transform:translate(-50%,0)}
+    #spot-live{display:none !important}  /* la etiqueta EN VIVO distraía: ya no se muestra */
     @keyframes spLive{0%,100%{opacity:1}50%{opacity:.25}}
 
     /* pop-out: tarjeta oscura con el número grande, entra deslizándose */
