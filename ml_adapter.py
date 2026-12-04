@@ -1,4 +1,7 @@
-"""Punto único para integrar el modelo de Machine Learning del equipo.
+"""NOTA: archivo viejo (pronóstico provisional). El tablero actual NO lo usa:
+el Random Forest corre en Colab y la app lee su Excel (ver prepare_plan en data_utils.py).
+
+Punto único para integrar el modelo de Machine Learning del equipo.
 
 CONTRATO:
     predict_demand(history, requests) -> DataFrame con columnas
