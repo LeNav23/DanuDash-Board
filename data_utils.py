@@ -1,4 +1,5 @@
-"""Lógica de datos y métricas; independiente de Streamlit para pruebas."""
+"""Datos y fórmulas de KPIs. No usa Streamlit: solo pandas y numpy.
+Cada KPI se calcula en un solo lugar (aquí) y app.py solo lo muestra."""
 from __future__ import annotations
 import calendar
 import numpy as np
@@ -14,9 +15,8 @@ REGION_SHORT = {'Ciudad de México':'CDMX','Zona Metropolitana de Monterrey':'MT
                 'Sur':'Sur','Sureste':'Sureste'}
 REGION_ORDER = list(REGION_SHORT)
 
-# Semáforo de rotación por región. Es de doble lado: rotar poco = sobra stock,
-# rotar mucho = la región vende casi todo y se puede quedar sin stock.
-# OJO: los cortes 50/80 son PROPUESTA DEL EQUIPO (pendiente investigar una regla con fuente).
+# Semáforo de rotación: menos de 50% = sobra stock, 80% o más = se puede quedar corto.
+# Los cortes 50/80 los propuso el equipo.
 ROTATION_LOW, ROTATION_HIGH = 50, 80
 STATUS_LABELS = {'corto':'Se queda corto ≥80%','ok':'Equilibrado','sobra':'Sobra stock <50%'}
 
@@ -28,6 +28,7 @@ def rotation_status(rotation):
 
 
 def prepare_data(df: pd.DataFrame) -> pd.DataFrame:
+    # Limpia la base: revisa columnas, pasa a número, quita filas vacías y crea la fecha.
     if 'units_sold' not in df.columns and 'units_sold_total' in df.columns:
         df = df.rename(columns={'units_sold_total': 'units_sold'})
     required = {'product_id','region','year','units_sold','stock','product_name','category','subcategory','static_price'}
@@ -50,6 +51,7 @@ def prepare_data(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def subset(df, years=None, regions=None, categories=None, subcategories=None, months=None):
+    # Aplica los filtros de la barra lateral. None = no filtrar.
     d=df
     if years: d=d[d.year.isin(years)]
     if regions: d=d[d.region.isin(regions)]
@@ -83,13 +85,8 @@ def _unsold_value(d):
 
 
 def kpi_cards(base, year, months=None):
-    """Los 4 KPIs del tablero descriptivo, cada uno con su comparación.
-
-    base   = datos ya filtrados por región/categoría/subcategoría, con TODOS los años y meses
-             (se necesitan el año y el mes anteriores para comparar).
-    year   = año que se analiza (el más reciente elegido).
-    months = meses elegidos; vacío = todo el año. El "mes de corte" es el último elegido.
-    """
+    """Los 4 KPIs del tablero descriptivo, cada uno comparado contra antes.
+    base trae todos los años para poder comparar con el año y el mes anteriores."""
     have=sorted(base.loc[base.year==year,'mes_num'].unique().tolist())
     ms=[m for m in (months or have) if m in have]
     if not ms: return None
@@ -102,10 +99,10 @@ def kpi_cards(base, year, months=None):
 
     sales, sales_ly = float(cur.units_sold.sum()), float(cur_ly.units_sold.sum())
     s_lm, s_pm = float(lm.units_sold.sum()), float(pm.units_sold.sum())
-    # Rotación = vendidas / stock del periodo (suma de meses), en %.
+    # Rotación = vendidas / stock × 100.
     rot = 100*sales/float(cur.stock.sum()) if cur.stock.sum() else None
     rot_ly = 100*sales_ly/float(cur_ly.stock.sum()) if len(cur_ly) and cur_ly.stock.sum() else None
-    # Inventario sin vender = FOTO del mes de corte (no la suma de meses: contaría la misma pieza varias veces).
+    # Inventario disponible = foto del último mes (sumar meses contaría la misma pieza varias veces).
     unsold, unsold_ly = _unsold_value(lm), (_unsold_value(lm_ly) if len(lm_ly) else None)
     return {
         'year':year,'months':ms,'last':last,'prev_y':prev_y,'prev_m':prev_m,
@@ -133,15 +130,8 @@ def subcategory_rotation(d):
 
 
 def low_rotation_products(d,n=10,base=None):
-    """Top n productos con menor rotación y bajas ventas en el periodo.
-
-    rotation = vendidas / stock del periodo (suma de meses), en %.
-    delta    = rotación del último mes del periodo menos la del mes anterior DEL MISMO AÑO (en puntos).
-               Es None si el último mes es enero (no hay mes anterior en ese año).
-               Usa `base` (mismos filtros pero con todos los meses) para poder ver el mes anterior.
-    Regla: de los 20 productos que menos rotan, los n que menos venden.
-    Se regresan ordenados por rotación, de menor a mayor (así se muestran por default).
-    """
+    """De los 20 productos que menos rotan, los 10 que menos venden.
+    delta = cambio de rotación contra el mes anterior (en puntos)."""
     keys=['product_id','product_name','subcategory']
     r=d.groupby(keys,as_index=False)[['units_sold','stock']].sum()
     r['rotation']=np.where(r.stock>0,100*r.units_sold/r.stock,0)
@@ -159,12 +149,7 @@ def low_rotation_products(d,n=10,base=None):
 
 
 def sold_out_products(d):
-    """Producto × región que vendieron TODO su stock en más meses del periodo.
-
-    Un mes "vendió todo" si units_sold >= stock (en la base nunca hay ventas > stock).
-    No decimos "agotado": no sabemos si hubo más demanda que no se pudo atender.
-    Orden: más meses con todo vendido; en empate, más unidades vendidas (más venta en juego).
-    """
+    """Producto × región que vendieron todo su stock (vendidas >= stock) en más meses."""
     keys=['product_id','product_name','region']
     t=d.assign(all_sold=d.units_sold>=d.stock).groupby(keys,as_index=False).agg(
         months_sold_out=('all_sold','sum'),months=('all_sold','size'),units_sold=('units_sold','sum'))
@@ -242,21 +227,16 @@ def action_for_product(row, threshold_days=120):
     return 'Mantener'
 
 
-# ---------- Plan de inventario (Excel que genera el notebook del Random Forest) ----------
+# ---------- Plan de inventario (Excel que sale del Random Forest) ----------
 ACTION_ORDER=['Trasladar a otra región','Aplicar descuento a la prenda','Reabastecer stock','Mantener el nivel de stock']
 PLAN_COLUMNS={'product_id','product_name','subcategory','region','mes_num',
               'ventas_esperadas','stock_recomendado','valor_inmovilizado','estado','accion'}
 
 
 def prepare_plan(df: pd.DataFrame, base: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Valida y limpia el Excel del plan. Acepta los dos formatos del notebook:
-
-    - Plan_RF_oct_dic_2025.xlsx: prueba con meses pasados; trae year, category y el stock real.
-    - Plan_ene_mar_2026.xlsx (sección 11 del notebook v4): pronóstico de meses futuros. No hay stock real,
-      así que trae `disponible` (estimado: lo que sobró del mes anterior; enero = sobrante de dic-2025)
-      y `pedido` (stock recomendado − disponible). No trae year ni category: el año es el siguiente
-      al último de la base y la categoría sale de la base por product_id.
-    """
+    """Revisa y limpia el Excel que sale del Random Forest (el plan).
+    Trae por producto y región: ventas esperadas (forecast), stock recomendado, acción y traslados.
+    Si le falta el año o la categoría, los toma de la base."""
     missing=PLAN_COLUMNS-set(df.columns)
     if 'stock' not in df.columns and 'disponible' not in df.columns: missing|={'stock o disponible'}
     if missing: raise ValueError('El plan no contiene estas columnas: '+', '.join(sorted(missing)))
@@ -280,14 +260,13 @@ def prepare_plan(df: pd.DataFrame, base: pd.DataFrame | None = None) -> pd.DataF
     d['category_es']=d['category'].replace(CATS_ES)
     # Sobra (+) o falta (−) contra el stock recomendado.
     d['diferencia']=(d.stock-d.stock_recomendado).round().astype(int)
-    # Traslados entre regiones (celda 11.1 del notebook): la región que sobra manda primero a la que falta
-    # y a China solo se pide lo que sigue faltando. Planes sin traslados → 0 y texto vacío.
+    # Traslados: la región que tiene de más le manda a la que le falta; a China se pide solo lo que sigue faltando.
     for c in ('envia','recibe'):
         d[c]=pd.to_numeric(d[c],errors='coerce').fillna(0) if c in d else 0
     for c in ('envia_a','recibe_de'):
         d[c]=d[c].fillna('').astype(str) if c in d else ''
     d['traslado']=[_transfer_text(e,ea,r,rd) for e,ea,r,rd in zip(d.envia,d.envia_a,d.recibe,d.recibe_de)]
-    # Lo que sigue sobrando después del traslado (si el plan no trae traslados, es lo que sobra contra el recomendado).
+    # Lo que sigue sobrando después del traslado (va a descuento).
     d['sobra']=(pd.to_numeric(d['sobra_tras_traslado'],errors='coerce').fillna(0) if 'sobra_tras_traslado' in d
                 else d.diferencia.clip(lower=0))
     d['accion']=pd.Categorical(d.accion,categories=ACTION_ORDER,ordered=True)
@@ -308,10 +287,7 @@ def _transfer_text(envia, envia_a, recibe, recibe_de) -> str:
 
 
 def sales_window(hist: pd.DataFrame, end_year: int, end_month: int, n: int = 12) -> pd.DataFrame:
-    """Ventas reales por mes en los n meses que terminan en end_year/end_month (los que no hay quedan fuera).
-
-    Devuelve `pos` = 0..n-1 (posición en el eje de la gráfica) para poder poner otro periodo encima.
-    """
+    """Ventas reales de 12 meses. pos = lugar en el eje X (0 a 11)."""
     end=pd.Period(year=end_year,month=end_month,freq='M')
     periods=pd.period_range(end=end,periods=n,freq='M')
     h=hist.assign(period=hist.date.dt.to_period('M')).groupby('period',as_index=False)['units_sold'].sum()
@@ -322,13 +298,8 @@ def sales_window(hist: pd.DataFrame, end_year: int, end_month: int, n: int = 12)
 
 
 def forecast_vs_last_year(p: pd.DataFrame, base: pd.DataFrame) -> dict:
-    """Ventas pronosticadas del mes del plan contra las ventas reales del mismo mes del año anterior.
-
-    p    = plan de UN mes, ya filtrado por región/categoría/subcategoría.
-    base = base histórica con los mismos filtros (todos los años y meses).
-    Se compara contra el año anterior (no contra el mes anterior) para quitar la temporada
-    y para no comparar contra un mes que también es pronóstico.
-    """
+    """Forecast del mes contra las ventas reales del mismo mes del año anterior
+    (mismo mes = misma temporada)."""
     y,m=int(p.year.iloc[0]),int(p.mes_num.iloc[0])
     fc=float(p.ventas_esperadas.sum())
     ly_rows=base[(base.year==y-1)&(base.mes_num==m)]
@@ -337,14 +308,14 @@ def forecast_vs_last_year(p: pd.DataFrame, base: pd.DataFrame) -> dict:
 
 
 def plan_kpis(p: pd.DataFrame) -> dict:
-    """Conteos y valor inmovilizado por acción. Las acciones que reducen sobrestock son trasladar y descuento."""
+    """KPIs del plan: cuántos producto-región hay en cada acción y cuánto dinero tienen parado."""
     out={}
     for a in ACTION_ORDER:
         x=p[p.accion==a]
         out[a]={'n':int(len(x)),'valor':float(x.valor_inmovilizado.sum())}
-    # Unidades a pedir para llegar al stock recomendado (solo existe en el plan de meses futuros).
+    # Unidades a pedir a China.
     out['pedido']=float(p.pedido.sum()) if 'pedido' in p else 0.0
-    # Unidades que se mueven entre regiones (lo que se deja de pedir a China gracias al traslado).
+    # Unidades que se mueven entre regiones.
     out['traslado_uds']=float(p.envia.sum()) if 'envia' in p else 0.0
     out['reducen']={'n':out['Trasladar a otra región']['n']+out['Aplicar descuento a la prenda']['n'],
                     'valor':out['Trasladar a otra región']['valor']+out['Aplicar descuento a la prenda']['valor']}
